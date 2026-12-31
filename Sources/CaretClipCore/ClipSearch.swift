@@ -1,0 +1,107 @@
+import Foundation
+import GRDB
+
+public struct ClipMatch: Identifiable, Equatable, Sendable {
+    public enum Channel: Sendable {
+        case exact, fuzzy, pinyin, initials, source, path
+    }
+
+    public let id: UUID
+    public let kind: ClipKind
+    public let isPinned: Bool
+    public let channel: Channel?
+
+    var category: ClipFilter {
+        switch kind {
+        case .plainText, .richText: .text
+        case .image: .images
+        case .fileList: .files
+        }
+    }
+}
+
+public struct ClipSearchResults: Equatable, Sendable {
+    public let hits: [ClipMatch]
+    public let counts: [ClipFilter: Int]
+}
+
+public extension ClipStore {
+    func warmSearch() async throws {
+        guard searchArena == nil else { return }
+        if let searchWarmup { return try await searchWarmup.value }
+        let task = Task(priority: .utility) {
+            while searchArena == nil {
+                let revision = searchRevision
+                let snapshot = try await database.read { db in try SearchArena(db) }
+                try Task.checkCancellation()
+                guard revision == searchRevision else { continue }
+                searchArena = snapshot
+            }
+        }
+        searchWarmup = task
+        defer { searchWarmup = nil }
+        try await task.value
+    }
+
+    /// Immediate, bounded fallback for a cold store. Use search for automatic refreshes.
+    func searchPrefix(_ query: String, filter: ClipFilter = .all, limit: Int = 100) throws -> ClipSearchResults {
+        try searchPrefix(query, filter: filter, limit: limit, serial: false)
+    }
+
+    package func searchPrefix(_ query: String, filter: ClipFilter, limit: Int, serial: Bool) throws -> ClipSearchResults {
+        try Task.checkCancellation()
+        let arena = try searchArena ?? database.read { db in try SearchArena(db, firstPage: true) }
+        return arena.search(query, filter: filter, limit: max(0, limit),
+                            now: clock.now.timeIntervalSinceReferenceDate, serial: serial).page
+    }
+
+    nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100) -> AsyncThrowingStream<ClipSearchResults, Error> {
+        AsyncThrowingStream { continuation in
+            let producer = Task {
+                do {
+                    try await publish(query, filter: filter, limit: limit, to: continuation)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in producer.cancel() }
+        }
+    }
+
+    private func publish(_ input: String, filter: ClipFilter, limit: Int,
+                         to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
+    {
+        if searchArena == nil {
+            try continuation.yield(searchPrefix(input, filter: filter, limit: limit))
+            try await warmSearch()
+        }
+        let query = SearchQuery(input)
+        while let arena = searchArena {
+            try Task.checkCancellation()
+            let revision = searchRevision
+            let now = clock.now.timeIntervalSinceReferenceDate
+            let hot = arena.search(input, filter: filter, limit: max(0, limit), now: now)
+            let page = hot.page
+            continuation.yield(page)
+            guard let pattern = query.trigramPattern else { return }
+            let combined = try await database.read { db in
+                try arena.supplement(hot, in: db, pattern: pattern, query: query, now: now)
+            }
+            try Task.checkCancellation()
+            guard revision == searchRevision else { continue }
+            if combined != page { continuation.yield(combined) }
+            return
+        }
+    }
+
+    nonisolated func clips(for matches: [ClipMatch]) async throws -> [Clip] {
+        try await database.read { db in
+            let lookup = try db.cachedStatement(sql: "SELECT * FROM clips WHERE id = ?")
+            return try matches.compactMap { match in
+                guard let row = try Row.fetchOne(lookup, arguments: [match.id]) else { return nil }
+                return try Clip(row: row, db: db)
+            }
+        }
+    }
+}

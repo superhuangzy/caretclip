@@ -117,6 +117,8 @@ public extension ClipStore {
                 }
                 return .commit
             }
+            searchRevision &+= 1
+            searchArena?.erase(ids)
             if automatic {
                 ordinaryCount? -= ids.count
                 if !paths.isEmpty { payloadUpperBound = nil }

@@ -372,9 +372,10 @@ final class ClipStoreTests {
         let seed = capture(.plainText("pinned"))
         try await store.save(seed)
         try await store.setPinned(true, for: seed.clip.id)
+        try await store.warmSearch()
         let start = ContinuousClock.now
         for round in 0 ..< 12 {
-            let target = try await store.save(capture(.plainText("ordinary \(round)")))
+            let target = try await store.save(capture(.plainText(String(repeating: "-", count: 513) + "ordinary \(round)")))
             board.copy([["public.utf8-plain-text": Data("pinned".utf8)]])
             let copy = try #require(await pipeline.pollNow())
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -388,6 +389,11 @@ final class ClipStoreTests {
                 group.addTask { try await store.delete(target.id) }
                 group.addTask { try await store.clear(.history) }
                 group.addTask {
+                    for try await page in store.search("ordinary") {
+                        #expect(page.hits.isEmpty || page.hits.map(\.id) == [target.id])
+                    }
+                }
+                group.addTask {
                     let selected = try #require(try await store.load(seed.clip.id))
                     try await pipeline.write(selected.payload, source: selected.clip.source)
                     try await store.recordPaste(selected.clip.id)
@@ -397,6 +403,8 @@ final class ClipStoreTests {
             }
         }
         let result = try await store.recent()
+        #expect(try await store.searchPrefix("").hits.map(\.id) == result.map(\.id))
+        #expect(try await store.searchPrefix("pinned").hits.map(\.id) == [seed.clip.id])
         #expect(result.count == 1)
         #expect(result.first?.id == seed.clip.id)
         #expect(result.first?.copyCount == 37)

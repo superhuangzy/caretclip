@@ -1,5 +1,20 @@
 import Foundation
 
+public extension String {
+    var clipDisplayText: String {
+        let visible = unicodeScalars.filter { $0 != "\u{FFFC}" && $0 != "\u{200C}" && $0 != "\u{200B}" }
+        guard visible.allSatisfy(\.properties.isWhitespace) else { return String(String.UnicodeScalarView(visible)) }
+        return String(visible.map { scalar -> Character in
+            switch scalar {
+            case "\t": "␉"
+            case "\n": "␊"
+            case "\r": "␍"
+            default: "␠"
+            }
+        })
+    }
+}
+
 public enum ClipSource: Sendable, Equatable {
     case application(bundleID: String, displayName: String)
     case unknown
@@ -76,13 +91,15 @@ public struct CapturedClip: Sendable, Equatable {
 
     public init(payload: ClipPayload, source: ClipSource, copiedAt: Date, id: UUID = UUID()) {
         self.payload = payload
+        let preview = String(payload.preview.prefix(256))
+        let pinyin = Pinyin.index(preview)
         clip = Clip(
             id: id,
             kind: payload.kind,
             contentFingerprint: ContentFingerprint.compute(payload),
-            previewTitle: String(String.UnicodeScalarView(payload.preview.unicodeScalars.prefix(256).filter {
-                $0 != "\u{FFFC}" && $0 != "\u{200C}" && $0 != "\u{200B}"
-            })),
+            previewTitle: preview.clipDisplayText,
+            pinyinFull: pinyin.full,
+            pinyinInitials: pinyin.initials,
             source: source,
             firstCopiedAt: copiedAt,
             lastActivityAt: copiedAt,

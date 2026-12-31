@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 
 extension Clip {
-    func insert(into db: Database, prefix: String) throws {
+    func insert(into db: Database, prefix: String) throws -> Row {
         let bundleID: String?
         let displayName: String?
         switch source {
@@ -18,14 +18,14 @@ extension Clip {
             id, kind, content_fingerprint, preview_title, plain_text_prefix, pinyin_full, pinyin_initials,
             source_bundle_id, source_display_name, first_copied_at, last_activity_at, copy_count, paste_count,
             pinned_at, total_payload_bytes, image_width, image_height, image_uti
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
         """)
-        try statement.execute(arguments: [
+        guard let row = try Row.fetchOne(statement, arguments: [
             id, kind.rawValue, contentFingerprint, previewTitle, prefix, pinyinFull, pinyinInitials,
             bundleID, displayName, firstCopiedAt.timeIntervalSinceReferenceDate, lastActivityAt.timeIntervalSinceReferenceDate,
             copyCount, pasteCount, pinnedAt?.timeIntervalSinceReferenceDate, totalPayloadBytes,
             imageMetadata?.width, imageMetadata?.height, imageMetadata?.uti,
-        ])
+        ]) else { throw CocoaError(.fileWriteUnknown) }
         for (ordinal, file) in fileSnapshots.enumerated() {
             let insert = try db.cachedStatement(sql: """
             INSERT INTO clip_file_snapshots (clip_id, ordinal, path, display_name, is_directory, ut_type_identifier)
@@ -33,6 +33,7 @@ extension Clip {
             """)
             try insert.execute(arguments: [id, ordinal, file.path, file.displayName, file.isDirectory, file.utTypeIdentifier])
         }
+        return row
     }
 
     init(row: Row, db: Database) throws {
@@ -98,19 +99,20 @@ public extension ClipStore {
             try fault?(.beforeWrite)
             try part.writeBlob(in: dataDirectory, at: clock.now)
         }
-        let (saved, inserted) = try database.write { db in
+        let (saved, inserted, row) = try database.write { db in
             let update = try db.cachedStatement(sql: """
             UPDATE clips SET copy_count = copy_count + 1, last_activity_at = ?
             WHERE content_fingerprint = ? RETURNING *
             """)
             if let row = try Row.fetchOne(update, arguments: [clip.lastActivityAt.timeIntervalSinceReferenceDate, clip.contentFingerprint]) {
-                return try (Clip(row: row, db: db), false)
+                return try (Clip(row: row, db: db), false, row)
             }
-            try clip.insert(into: db, prefix: capture.payload.searchPrefix)
+            let row = try clip.insert(into: db, prefix: capture.payload.searchPrefix)
             for part in components { try part.insert(into: db, clipID: clip.id) }
             try fault?(.beforeCommit)
-            return (clip, true)
+            return (clip, true, row)
         }
+        searchChanged(row)
         if inserted, saved.pinnedAt == nil {
             ordinaryCount? += 1
             for part in components where part.path != nil {
@@ -121,22 +123,24 @@ public extension ClipStore {
     }
 
     func setPinned(_ pinned: Bool, for id: UUID) throws {
-        try database.write { db in
-            try db.execute(sql: """
-            UPDATE clips SET pinned_at = CASE WHEN ? THEN coalesce(pinned_at, ?) END WHERE id = ?
+        let row = try database.write { db in
+            try Row.fetchOne(db, sql: """
+            UPDATE clips SET pinned_at = CASE WHEN ? THEN coalesce(pinned_at, ?) END WHERE id = ? RETURNING *
             """, arguments: [pinned, clock.now.timeIntervalSinceReferenceDate, id])
         }
+        if let row { searchChanged(row) }
         ordinaryCount = nil
         payloadUpperBound = nil
         if !pinned { try applyRetention(retentionPolicy) }
     }
 
     func recordPaste(_ id: UUID, moveToTop: Bool = true) throws {
-        try database.write { db in
-            try db.execute(sql: """
-            UPDATE clips SET paste_count = paste_count + 1, last_activity_at = coalesce(?, last_activity_at) WHERE id = ?
+        let row = try database.write { db in
+            try Row.fetchOne(db, sql: """
+            UPDATE clips SET paste_count = paste_count + 1, last_activity_at = coalesce(?, last_activity_at) WHERE id = ? RETURNING *
             """, arguments: [moveToTop ? clock.now.timeIntervalSinceReferenceDate : nil, id])
         }
+        if let row { searchChanged(row) }
     }
 
     nonisolated func recent(limit: Int = 50) async throws -> [Clip] {

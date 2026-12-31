@@ -1,0 +1,74 @@
+/// One fzf-style local alignment workspace per scan. Gaps are allowed in the field only.
+struct FuzzyMatcher {
+    private struct Column {
+        var position = -1
+        var score = 0
+        var best = Int.min
+    }
+
+    private var columns: [Column] = []
+
+    mutating func score(_ pattern: [UInt8], in field: SearchField) -> Int? {
+        guard pattern.count > 1, field.count >= pattern.count else { return nil }
+        var length = 0
+        var start = field.startIndex
+        for index in field.indices where field[index].lowercaseASCII == pattern[length] {
+            if length == 0 { start = index }
+            length += 1
+            if length == pattern.count { break }
+        }
+        guard length == pattern.count else { return nil }
+
+        if columns.count < length { columns = Array(repeating: Column(), count: length) }
+        var mask: UInt64 = 0
+        for column in 0 ..< length {
+            columns[column] = Column()
+            mask |= 1 << (pattern[column] & 63)
+        }
+
+        var best: Int?
+        for index in start ..< field.endIndex {
+            let byte = field[index].lowercaseASCII
+            guard mask & (1 << (byte & 63)) != 0 else { continue }
+            let boundary = bonus(in: field, at: index)
+            let last = min(length - 1, index - start)
+            for column in stride(from: last, through: 0, by: -1) where pattern[column] == byte {
+                var score = 16 + 2 * boundary
+                if column > 0 {
+                    let previous = columns[column - 1]
+                    guard previous.position >= 0 else { continue }
+                    let adjacent = previous.position == index - 1
+                    if byte & 0xC0 == 0x80 {
+                        // Never assemble a Unicode scalar from nonadjacent bytes.
+                        guard adjacent else { continue }
+                        score = previous.score
+                    } else {
+                        // best = max(score + position), so a gap costs 3 then 1 per extra byte.
+                        score = previous.best - index - 1 + boundary + 16
+                        if adjacent { score = max(score, previous.score + max(4, boundary) + 16) }
+                    }
+                }
+                columns[column].position = index
+                columns[column].score = score
+                columns[column].best = max(columns[column].best, score + index)
+                if column == length - 1 { best = max(best ?? 0, score) }
+            }
+        }
+        return best
+    }
+
+    private func bonus(in field: SearchField, at index: Int) -> Int {
+        guard index > field.startIndex else { return 10 }
+        let previous = field[index - 1]
+        switch previous {
+        case 9 ... 13, 32: return 10
+        case 47, 44, 58, 59, 124, 45, 95, 46: return 9
+        case 48 ... 57, 65 ... 90, 97 ... 122, 128 ... 255:
+            let current = field[index]
+            if (97 ... 122).contains(previous), (65 ... 90).contains(current) { return 7 }
+            if !(48 ... 57).contains(previous), (48 ... 57).contains(current) { return 7 }
+            return 0
+        default: return 8
+        }
+    }
+}

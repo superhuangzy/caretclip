@@ -18,6 +18,14 @@ public actor ClipStore {
     let thumbnails = NSCache<NSString, NSData>()
     var thumbnailGeneration = 0
     var casFault: (@Sendable (CASStage) throws -> Void)?
+    var searchArena: SearchArena?
+    var searchRevision: UInt64 = 0
+    var searchWarmup: Task<Void, Error>?
+
+    func searchChanged(_ row: Row) {
+        searchRevision &+= 1
+        searchArena?.update(row)
+    }
 
     package func setCASFault(_ fault: @escaping @Sendable (CASStage) throws -> Void) {
         casFault = fault
@@ -128,10 +136,35 @@ public actor ClipStore {
             END;
             """)
         }
+        migrator.registerMigration("searchProjections") { db in
+            let update = try db.cachedStatement(sql: """
+            UPDATE clips SET preview_title = ?, pinyin_full = ?, pinyin_initials = ? WHERE row_id = ?
+            """)
+            var lastID: Int64 = 0
+            while true {
+                let rows = try Row.fetchAll(db, sql: """
+                SELECT row_id, preview_title FROM clips
+                WHERE row_id > ? AND pinyin_full = '' AND pinyin_initials = '' ORDER BY row_id LIMIT 500
+                """, arguments: [lastID])
+                guard !rows.isEmpty else { return }
+                for row in rows {
+                    lastID = row[0]
+                    let title: String = row[1]
+                    let display = title.clipDisplayText
+                    let pinyin = Pinyin.index(title)
+                    if title != display || !pinyin.full.isEmpty {
+                        try update.execute(arguments: [display, pinyin.full, pinyin.initials, lastID])
+                    }
+                }
+            }
+        }
         try migrator.migrate(database)
     }
 
     public func close() throws {
+        searchWarmup?.cancel()
+        searchRevision &+= 1
+        searchArena = nil
         try database.barrierWriteWithoutTransaction { db in
             _ = try db.checkpoint(.truncate)
         }
