@@ -22,7 +22,7 @@
 "menu.accessDenied" = "⚠️ 剪贴板访问已被系统拒绝 — 前往恢复…";
 "menu.pendingRestart" = "🔄 重启以激活自动粘贴";
 "menu.notGranted" = "⚠️ 自动粘贴与光标定位未开启 — 去授权…";
-"menu.update" = "发现新版本 v%@ — 查看更新…";
+"menu.update" = "✨ 发现新版本 v%@ — 查看更新…";
 "menu.showHistory" = "显示剪贴板历史";
 "menu.pause" = "暂停记录";
 "menu.pauseFor" = "定时暂停";
@@ -112,6 +112,7 @@
 "accessibility.granted" = "已授权 — 光标跟随与自动粘贴已就绪。";
 "accessibility.pendingRestart" = "已授权，需重启生效 — macOS 需要重启 CaretClip 后才能激活自动粘贴。";
 "accessibility.restart" = "立即重启生效";
+"accessibility.restartError" = "无法重新启动 CaretClip，请退出后重新打开。";
 "accessibility.staleGrantSuspected" = "版本更新后旧授权已失效 — 本地签名版本升级会令旧的辅助功能授权失效，请重置后重新勾选 CaretClip。";
 "accessibility.reset" = "重置授权并打开系统设置";
 "accessibility.resetFallback" = "若自动重置失败：请在「系统设置 → 隐私与安全性 → 辅助功能」中先选中 CaretClip 点「−」移除，再点「+」重新添加。";
@@ -205,7 +206,9 @@
 "updates.copyCommand" = "复制 Homebrew 升级命令";
 "updates.permission" = "本地签名版本更新后，可能需要在系统设置中重新授予「辅助功能」权限。";
 "diagnostics.export" = "导出近 24 小时脱敏诊断日志…";
+"diagnostics.filename" = "CaretClip 诊断日志.txt";
 "diagnostics.copy" = "复制脱敏环境摘要";
 "diagnostics.scope" = "仅包含本次启动以来最多 24 小时的记录，不含剪贴板内容、文件路径和搜索词。";
 "diagnostics.error" = "无法导出诊断日志，请重试。";
 "diagnostics.copied" = "已复制";
+"diagnostics.copyError" = "无法复制到剪贴板，请重试。";

@@ -22,7 +22,7 @@
 "menu.accessDenied" = "⚠️ Clipboard Access Denied — Fix in Settings…";
 "menu.pendingRestart" = "🔄 Restart to Activate Auto-Paste";
 "menu.notGranted" = "⚠️ Auto-Paste & Cursor Positioning Off — Enable…";
-"menu.update" = "Update Available: v%@ — View Release…";
+"menu.update" = "✨ Update Available: v%@ — View Release…";
 "menu.showHistory" = "Show Clipboard History";
 "menu.pause" = "Pause Capture";
 "menu.pauseFor" = "Pause For";
@@ -112,6 +112,7 @@
 "accessibility.granted" = "Granted — Cursor positioning and auto-paste are ready.";
 "accessibility.pendingRestart" = "Granted — Restart Required — macOS requires restarting CaretClip to activate auto-paste.";
 "accessibility.restart" = "Restart Now";
+"accessibility.restartError" = "Couldn’t restart CaretClip. Quit and open it again.";
 "accessibility.staleGrantSuspected" = "Permission Expired After Update — Updating a locally signed build invalidates the prior Accessibility grant. Reset and re-enable CaretClip.";
 "accessibility.reset" = "Reset & Open System Settings";
 "accessibility.resetFallback" = "If reset fails: open System Settings → Privacy & Security → Accessibility, remove CaretClip with “−”, then add it back with “+”.";
@@ -205,7 +206,9 @@
 "updates.copyCommand" = "Copy Homebrew Upgrade Command";
 "updates.permission" = "After updating a locally signed build, you may need to re-grant Accessibility access in System Settings.";
 "diagnostics.export" = "Export Redacted Diagnostic Logs for the Last 24 Hours…";
+"diagnostics.filename" = "CaretClip Diagnostics.txt";
 "diagnostics.copy" = "Copy Redacted Environment Summary";
 "diagnostics.scope" = "Includes up to 24 hours since CaretClip last opened. Excludes clipboard contents, file paths, and searches.";
 "diagnostics.error" = "Couldn’t export diagnostics. Try again.";
 "diagnostics.copied" = "Copied";
+"diagnostics.copyError" = "Couldn’t copy to the clipboard. Try again.";

@@ -173,9 +173,10 @@ final class AppContainer {
         DiagnosticCategory.privacy.log.info("Ignoring next copy")
     }
 
-    func applyRetention(_ policy: RetentionPolicy) async throws {
-        try await store.applyRetention(policy)
-        preferences.retentionPolicy = policy
+    func applyRetention(confirming preview: RetentionPreview) async throws -> Bool {
+        guard try await store.applyRetention(confirming: preview) else { return false }
+        preferences.retentionPolicy = preview.policy
+        return true
     }
 
     func showHistory() {

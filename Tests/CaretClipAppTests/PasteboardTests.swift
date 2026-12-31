@@ -7,6 +7,27 @@ struct TestClock: CaretClipCore.Clock {
     let now = Date(timeIntervalSince1970: 1234)
 }
 
+@MainActor @Test func settingsCopiesOnlyRedactedTextAndNeverCreatesHistory() async throws {
+    let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+    defer { board.releaseGlobally() }
+    let clock = TestClock()
+    let client = SystemPasteboardClient(board)
+    let pipeline = CapturePipeline(pasteboard: client, clock: clock)
+    let observer = CapturePipeline(pasteboard: client, clock: clock)
+    var preferences = AppPreferences()
+    preferences.privacy.appExclusions = [AppExclusion(bundleID: "io.private.example")]
+    let summary = DiagnosticSummary(clock: clock, processStartedAt: clock.now, preferences: preferences,
+                                    capture: .active, access: .granted)
+    try await SettingsCopy.environment.write(to: pipeline, diagnostics: summary)
+    let environment = try #require(board.string(forType: .string))
+    #expect(environment.contains("exclusions=1"))
+    #expect(!environment.contains("io.private.example"))
+    #expect(await observer.pollNow() == nil)
+    try await SettingsCopy.upgrade.write(to: pipeline, diagnostics: summary)
+    #expect(board.string(forType: .string) == "brew upgrade --cask superhuangzy/tap/caretclip")
+    #expect(await observer.pollNow() == nil)
+}
+
 @MainActor @Test func privateBoardPreservesRichTextAndPreventsRecapture() async throws {
     let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
     defer { board.releaseGlobally() }

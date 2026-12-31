@@ -8,6 +8,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launch = AppLaunch()
     private var instanceLock: FileHandle?
     private var container: AppContainer?
+    private var statusBar: StatusBarController?
     private var openingSettings = false
     private var ready = false
     private var terminating = false
@@ -38,6 +39,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 container = app
                 await app.start()
                 guard !terminating else { return }
+                statusBar = StatusBarController(app: app)
                 ready = true
                 if openingSettings {
                     app.showSettings?()
@@ -77,6 +79,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !terminating else { return .terminateLater }
         terminating = true
         ready = false
+        statusBar?.closeWindows()
         Task {
             do { try await container.stop() }
             catch { DiagnosticCategory.storage.log.error("History shutdown failed") }

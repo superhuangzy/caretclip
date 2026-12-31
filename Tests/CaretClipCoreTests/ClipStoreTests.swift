@@ -434,6 +434,24 @@ final class ClipStoreTests {
         #expect(try await store.recent().count == 3)
     }
 
+    @Test func retentionConfirmationCannotPruneDifferentClipsWithTheSameCount() async throws {
+        let store = try open()
+        let oldest = try await store.save(capture(.plainText("oldest")))
+        clock.now.addTimeInterval(1)
+        let latest = try await store.save(capture(.plainText("latest")))
+        let policy = RetentionPolicy(countLimit: 1)
+        let preview = try await store.previewRetention(policy)
+        #expect(preview.count == 1)
+
+        clock.now.addTimeInterval(1)
+        try await store.recordPaste(oldest.id)
+        #expect(try await !store.applyRetention(confirming: preview))
+        #expect(try await store.recent().map(\.id) == [oldest.id, latest.id])
+        let revised = try await store.previewRetention(policy)
+        #expect(try await store.applyRetention(confirming: revised))
+        #expect(try await store.recent().map(\.id) == [oldest.id])
+    }
+
     @Test func sharedBlobOnlyReducesBudgetWhenItsLastOrdinaryReferenceExpires() async throws {
         let store = try open()
         let text = String(repeating: "s", count: 70000)

@@ -7,17 +7,38 @@ public struct StorageUsage: Sendable, Equatable {
     public let thumbnailBytes: Int64
 }
 
-extension ClipStore {
-    public func estimateEvictions(for policy: RetentionPolicy) throws -> Int {
-        try candidates(for: policy).count
+public struct RetentionPreview: Sendable {
+    public let policy: RetentionPolicy
+    fileprivate let ids: [UUID]
+    public var count: Int { ids.count }
+}
+
+public extension ClipStore {
+    func estimateEvictions(for policy: RetentionPolicy) throws -> Int {
+        try previewRetention(policy).count
+    }
+
+    func previewRetention(_ policy: RetentionPolicy) throws -> RetentionPreview {
+        try RetentionPreview(policy: policy, ids: candidates(for: policy))
+    }
+
+    /// A paste or pin can change which clips will be pruned without changing the count.
+    func applyRetention(confirming preview: RetentionPreview) throws -> Bool {
+        guard try candidates(for: preview.policy) == preview.ids else { return false }
+        try apply(preview)
+        return true
     }
 
     @discardableResult
-    public func applyRetention(_ policy: RetentionPolicy) throws -> Int {
-        let ids = try candidates(for: policy)
-        if !ids.isEmpty { try erase(ids, automatic: true) }
-        retentionPolicy = policy
-        return ids.count
+    func applyRetention(_ policy: RetentionPolicy) throws -> Int {
+        let preview = try previewRetention(policy)
+        try apply(preview)
+        return preview.count
+    }
+
+    private func apply(_ preview: RetentionPreview) throws {
+        if !preview.ids.isEmpty { try erase(preview.ids, automatic: true) }
+        retentionPolicy = preview.policy
     }
 
     private func candidates(for policy: RetentionPolicy) throws -> [UUID] {
@@ -96,7 +117,7 @@ extension ClipStore {
         }
     }
 
-    func sqliteBytes() throws -> Int64 {
+    internal func sqliteBytes() throws -> Int64 {
         try ["db.sqlite", "db.sqlite-wal"].reduce(0) { total, name in
             let url = dataDirectory.appending(component: name)
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -104,7 +125,7 @@ extension ClipStore {
         }
     }
 
-    func payloadUsage(_ db: Database) throws -> (history: Int64, pinned: Int64) {
+    internal func payloadUsage(_ db: Database) throws -> (history: Int64, pinned: Int64) {
         let row = try Row.fetchOne(db, sql: """
         SELECT sum(bytes) FILTER (WHERE pinned = 0) AS history,
                sum(bytes) FILTER (WHERE ordinary = 0) AS pinned
@@ -123,7 +144,7 @@ extension ClipStore {
         return ((row?["history"] ?? 0) - pinnedInline, (row?["pinned"] ?? 0) + pinnedInline)
     }
 
-    public func storageUsage() throws -> StorageUsage {
+    func storageUsage() throws -> StorageUsage {
         let payloads = try database.read(payloadUsage)
         let thumbBytes = try thumbnailFiles().reduce(Int64(0)) { total, file in
             try total + Int64(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
