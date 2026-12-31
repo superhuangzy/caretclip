@@ -89,6 +89,13 @@ import Testing
     #expect(!preferences.showsAccessBanner(.granted, currentBuild: "2"))
 }
 
+@Test func timedPauseRoundsUpUntilItsDeadlineThenStaysAtZero() {
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    for (seconds, minutes) in [(61.0, 2), (60.0, 1), (0.5, 1), (0.0, 0), (-61.0, 0)] {
+        #expect(CapturePause.remainingMinutes(until: now.addingTimeInterval(seconds), at: now) == minutes)
+    }
+}
+
 @Test func controlPlaneKeepsWelcomeManualAndPrioritizesCaptureRecovery() {
     var preferences = AppPreferences()
     #expect(preferences.shouldWelcome(launchedAsLoginItem: false, relaunched: false))

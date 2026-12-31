@@ -56,7 +56,7 @@
 "panel.empty" = "暂无剪贴板记录";
 "panel.emptyHint" = "复制任意文本、图片或文件后将自动出现在这里。";
 "panel.noMatches" = "未找到匹配「%@」的记录";
-"panel.clearSearchHint" = "按 Esc 清除搜索";
+"panel.clearSearchHint" = "（按 Esc 清除搜索）";
 "panel.emptyCategory" = "当前分类下暂无记录";
 "panel.emptyPinned" = "暂无置顶记录（选中任意条目按 ⌥P 置顶）";
 "panel.paused" = "已暂停记录剪贴板";

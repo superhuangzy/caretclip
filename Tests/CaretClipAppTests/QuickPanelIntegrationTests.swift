@@ -3,12 +3,12 @@ import AppKit
 import CaretClipCore
 import Testing
 
-private struct DeniedAccess: AccessibilityProbe {
+struct DeniedAccess: AccessibilityProbe {
     let axTrusted = false
     let postEventAccess = false
     let isSecureEventInputEnabled = false
 
-    func focusedElement() async -> (caret: CGRect?, control: CGRect?, isSecure: Bool) { (nil, nil, false) }
+    func focusedElement() async -> AccessibilityFocus { AccessibilityFocus() }
     func requestAccess() { Issue.record("Unexpected permission request") }
     func resetAccessibility(bundleID _: String) async throws { Issue.record("Unexpected permission reset") }
 }
@@ -19,6 +19,62 @@ private struct NoPosting: PasteEventPoster {
 
 @MainActor
 struct QuickPanelIntegrationTests {
+    @Test func focusQueryAcceptsOnlyOnTimeGeometryAndIgnoresLateReplies() async throws {
+        let focus = AccessibilityFocus(caret: CGRect(x: 10, y: 12, width: 0, height: 16))
+        for latency in [199, 200, 201] {
+            let clock = AdvancingClock()
+            let result = await SystemAccessibilityProbe.queryFocus(clock: clock) { deadline, reply in
+                #expect(deadline == clock.origin + .milliseconds(200))
+                clock.advance(.milliseconds(latency))
+                reply(focus)
+            }
+            #expect(result == (latency < 200 ? focus : AccessibilityFocus()))
+        }
+        let stalled = AdvancingClock()
+        var delayed: (@Sendable (AccessibilityFocus) -> Void)?
+        let result = await SystemAccessibilityProbe.queryFocus(clock: stalled) { _, reply in delayed = reply }
+        #expect(stalled.now == stalled.origin + .milliseconds(200))
+        #expect(result == AccessibilityFocus())
+        let reply = try #require(delayed)
+        reply(focus)
+
+        let cancelled = Task {
+            await SystemAccessibilityProbe.queryFocus(clock: AdvancingClock()) { _, completion in
+                withUnsafeCurrentTask { $0?.cancel() }
+                completion(focus)
+            }
+        }
+        #expect(await cancelled.value == AccessibilityFocus())
+    }
+
+    @Test func cancellingPlacementInvalidatesQueuedHotKeysButAllowsTheNextShortPress() async {
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        let queue = PanelEventQueue()
+        let (placing, started) = AsyncStream<Void>.makeStream()
+        let (placement, finish) = AsyncStream<Void>.makeStream()
+        var effects: [QuickPanelEffect] = []
+        queue.enqueue {
+            effects.append(panel.hotKeyDown())
+            started.finish()
+            for await _ in placement {}
+        }
+        for await _ in placing {}
+        queue.enqueue { effects.append(panel.hotKeyDown()) }
+        queue.enqueue { effects.append(panel.modifiersReleased()) }
+        panel.close()
+        queue.cancelPending()
+        finish.finish()
+        await queue.pending?.value
+        #expect(effects == [.open])
+        #expect(!panel.isVisible)
+
+        queue.enqueue { effects.append(panel.hotKeyDown()) }
+        queue.enqueue { effects.append(panel.modifiersReleased()) }
+        await queue.pending?.value
+        #expect(effects == [.open, .open, .handled])
+        #expect(panel.phase == .toggle)
+    }
+
     @Test func privateBoardSearchToPlainTextPasteDismissesAndRecordsOneReuse() async throws {
         let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -49,6 +49,12 @@ public final class CaptureCoordinator {
         await synchronizeState()
     }
 
+    public func refreshAccess() async -> PasteboardAccessBehavior {
+        let access = await pipeline.refreshAccess()
+        await synchronizeState()
+        return access
+    }
+
     private func synchronizeState() async {
         let current = await pipeline.state
         guard current != state else { return }

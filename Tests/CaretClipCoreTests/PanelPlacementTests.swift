@@ -7,10 +7,10 @@ final class FakeAccessibility: AccessibilityProbe {
     var axTrusted = true
     var postEventAccess = false
     var isSecureEventInputEnabled = false
-    var element: (caret: CGRect?, control: CGRect?, isSecure: Bool) = (nil, nil, false)
+    var element = AccessibilityFocus()
     var focusReads = 0
 
-    func focusedElement() async -> (caret: CGRect?, control: CGRect?, isSecure: Bool) {
+    func focusedElement() async -> AccessibilityFocus {
         focusReads += 1
         return element
     }
@@ -29,7 +29,8 @@ struct PanelPlacementTests {
     let size = CGSize(width: 340, height: 350)
 
     @Test func zeroWidthCaretUsesZeroScreenHeightAndLowerPlacementLocksTopEdge() async throws {
-        probe.element = (CGRect(x: -600, y: 300, width: 0, height: 20), CGRect(x: 20, y: 20, width: 120, height: 50), false)
+        probe.element = AccessibilityFocus(caret: CGRect(x: -600, y: 300, width: 0, height: 20),
+                                           control: CGRect(x: 20, y: 20, width: 120, height: 50))
         let placement = await PanelPlacement.resolve(strategy: .caretFirst, probe: probe, screens: [left, primary],
                                                      pointer: CGPoint(x: 40, y: 40), size: size)
         var panel = try #require(placement)
@@ -64,7 +65,8 @@ extension PanelPlacementTests {
         func resolve() async -> PanelPlacement? {
             await PanelPlacement.resolve(strategy: .caretFirst, probe: probe, screens: [primary], pointer: pointer, size: size)
         }
-        probe.element = (CGRect(x: 30, y: 60, width: 0, height: 17), CGRect(x: 4, y: 60, width: 100, height: 20), false)
+        probe.element = AccessibilityFocus(caret: CGRect(x: 30, y: 60, width: 0, height: 17),
+                                           control: CGRect(x: 4, y: 60, width: 100, height: 20))
         probe.axTrusted = false
         #expect(await resolve()?.anchor == .pointer(pointer))
         probe.axTrusted = true
@@ -74,7 +76,8 @@ extension PanelPlacementTests {
         probe.isSecureEventInputEnabled = false
         probe.element.isSecure = true
         #expect(await resolve()?.anchor == .pointer(pointer))
-        probe.element = (CGRect(x: -900, y: 0, width: 0, height: 10), CGRect(x: 4, y: 60, width: 500, height: 81), false)
+        probe.element = AccessibilityFocus(caret: CGRect(x: -900, y: 0, width: 0, height: 10),
+                                           control: CGRect(x: 4, y: 60, width: 500, height: 81))
         let panel = await resolve()
         #expect(panel?.anchor == .pointer(pointer))
         #expect(panel?.frame == CGRect(x: 8, y: 514, width: 340, height: 350))

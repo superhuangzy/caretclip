@@ -44,7 +44,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 ready = true
                 if openingSettings {
                     app.showSettings?()
-                } else if app.preferences.shouldWelcome(launchedAsLoginItem: loginItem.launchedAsLoginItem, relaunched: launch.previousPID != nil) {
+                } else if app.shouldWelcome(relaunched: launch.previousPID != nil) {
                     app.showWelcome?()
                 }
                 await app.warmup?.value
@@ -61,7 +61,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidBecomeActive(_: Notification) {
-        if ready { container?.refreshAccess() }
+        if ready { Task { await container?.refreshAccess() } }
     }
 
     public func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {

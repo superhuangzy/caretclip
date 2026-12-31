@@ -15,13 +15,19 @@ struct AppLaunch {
         }
     }
 
-    func waitForPreviousProcess() async throws {
+    func waitForPreviousProcess(
+        clock: some _Concurrency.Clock<Duration> = ContinuousClock(),
+        isRunning: @Sendable (pid_t) -> Bool = { kill($0, 0) == 0 || errno != ESRCH }
+    ) async throws {
         guard let previousPID else { return }
-        let deadline = ContinuousClock.now + .seconds(3)
-        while kill(previousPID, 0) == 0 || errno != ESRCH {
-            guard ContinuousClock.now < deadline else { throw CocoaError(.executableLoad) }
-            try await Task.sleep(until: min(deadline, .now + .milliseconds(25)), clock: .continuous)
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while isRunning(previousPID) {
+            try Task.checkCancellation()
+            let now = clock.now
+            guard now < deadline else { throw CocoaError(.executableLoad) }
+            try await clock.sleep(until: min(deadline, now.advanced(by: .milliseconds(25))), tolerance: .zero)
         }
+        try Task.checkCancellation()
     }
 
     @MainActor

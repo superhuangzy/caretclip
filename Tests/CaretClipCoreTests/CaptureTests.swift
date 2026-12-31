@@ -103,6 +103,29 @@ func excludedSourcesStopBeforePayload(bundleID: String) async {
     #expect(board.requested.isEmpty)
 }
 
+@Test func persistedAppPrefixesDoNotHideCoreTypesOrSourceMetadata() async throws {
+    let board = FakePasteboard()
+    let pipeline = CapturePipeline(pasteboard: board, clock: FakeClock())
+    let identifiers = ["public", "org.nspasteboard", "org.webmproject", "com.example.Passwords"]
+    let privacy = CapturePrivacy(appExclusions: Set(identifiers.map(AppExclusion.init)))
+    let saved = try PropertyListEncoder().encode(privacy)
+    try await pipeline.setPrivacy(PropertyListDecoder().decode(CapturePrivacy.self, from: saved))
+    for type in ["public.utf8-plain-text", "public.plain-text", "public.rtf", "public.html", "public.png",
+                 "public.heic", "public.jpeg", "public.webp", "org.webmproject.webp", "public.tiff", "public.file-url"]
+    {
+        board.copy([[type: Data(), CapturePrivacy.sourceType: Data("com.example.Editor".utf8)]])
+        _ = await pipeline.pollNow()
+        #expect(board.requested.contains("items"), "\(type)")
+    }
+    let text = ["public.utf8-plain-text": Data("editor".utf8)]
+    board.copy([text, [CapturePrivacy.sourceType: Data("public".utf8)]])
+    #expect(await pipeline.pollNow() == nil)
+    #expect(board.requested.isEmpty)
+    board.copy([text, ["com.example.Passwords.private": Data()]])
+    #expect(await pipeline.pollNow() == nil)
+    #expect(board.requested.isEmpty)
+}
+
 @Test(arguments: FakePasteboard.ReadPhase.allCases)
 func changedBoardCannotBypassPrivacy(phase: FakePasteboard.ReadPhase) async {
     let board = FakePasteboard()

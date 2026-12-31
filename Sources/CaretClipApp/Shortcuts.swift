@@ -21,9 +21,16 @@ enum AppShortcut: String, CaseIterable {
         .init(rawValue, default: self == .showHistory ? .init(.v, modifiers: [.shift, .command]) : nil)
     }
 
-    func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences) -> Bool {
-        if let value, Self.allCases.contains(where: { $0 != self && preferences[keyPath: $0.binding] == value }) {
-            return false
+    @MainActor static func removePanelConflicts(in preferences: inout AppPreferences) {
+        for action in allCases where preferences[keyPath: action.binding]?.isPanelCommand == true {
+            preferences[keyPath: action.binding] = nil
+        }
+    }
+
+    @MainActor func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences) -> Bool {
+        if let value {
+            guard !value.isPanelCommand else { return false }
+            if Self.allCases.contains(where: { $0 != self && preferences[keyPath: $0.binding] == value }) { return false }
         }
         preferences[keyPath: binding] = value
         return true
@@ -31,6 +38,11 @@ enum AppShortcut: String, CaseIterable {
 }
 
 extension HotKeyBinding {
+    @MainActor fileprivate var isPanelCommand: Bool {
+        guard let code = CGKeyCode(exactly: carbonKeyCode) else { return false }
+        return SystemKeyboardLayoutKeyCodeResolver().panelShortcut(code: code, flags: shortcut.modifiers) != nil
+    }
+
     fileprivate var shortcut: KeyboardShortcuts.Shortcut {
         .init(carbonKeyCode: carbonKeyCode, carbonModifiers: carbonModifiers)
     }

@@ -79,6 +79,23 @@ extension UpdateTests {
 }
 
 extension UpdateTests {
+    @Test func validatedChecksPersistTheirCacheWithoutAnApplicationObserver() async {
+        var persisted: [ReleaseCache] = []
+        let checker: any UpdateCheckingService = GitHubReleaseChecker(http: http, scheduler: scheduler, clock: clock) {
+            persisted.append($0)
+        }
+        await checker.check()
+        #expect(persisted.map(\.checkedAt) == [clock.now])
+        clock.now.addTimeInterval(86400)
+        http.status = 304
+        await checker.check()
+        #expect(persisted.count == 2)
+        #expect(persisted.last?.checkedAt == clock.now)
+        http.status = 503
+        await checker.check()
+        #expect(persisted.count == 2)
+    }
+
     @Test func conditionalChecksPersistReleaseAndReevaluateOnUpgrade() async throws {
         let checker = GitHubReleaseChecker(http: http, scheduler: scheduler, clock: clock)
         await checker.check()

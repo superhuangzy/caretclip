@@ -170,7 +170,7 @@ struct QuickPanelView: View {
             banner(L10n.string("panel.paused"), button: "panel.resume", action: resume)
         case let .paused(.timed(until)):
             TimelineView(.periodic(from: app.clock.now, by: 60)) { context in
-                let minutes = max(1, Int(ceil(until.timeIntervalSince(context.date) / 60)))
+                let minutes = CapturePause.remainingMinutes(until: until, at: context.date)
                 banner(L10n.string("panel.timed", minutes), button: "panel.resume", action: resume)
             }
         }

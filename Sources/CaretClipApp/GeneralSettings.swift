@@ -86,15 +86,13 @@ private struct LoginControl: View {
         Toggle(L10n.string(title), isOn: Binding(get: { status == .enabled }, set: { enabled in
             changing = true
             Task {
-                defer {
-                    app.refreshAccess()
-                    changing = false
-                }
                 do { try await app.loginItem.setEnabled(enabled) }
                 catch { NSAlert.showError("general.loginError") }
+                await app.refreshAccess()
+                changing = false
             }
         }))
-        .disabled(changing || status == .notFound || status == .requiresApproval)
+        .disabled(changing || !status.canToggle)
         switch status {
         case .requiresApproval:
             Text(L10n.string("general.approvalRequired"))
@@ -147,15 +145,13 @@ private struct AccessibilityControl: View {
         resetting = true
         resetFailed = false
         Task {
-            defer {
-                resetting = false
-                app.refreshAccess()
-            }
             do { try await app.accessibility.resetAccessibility(bundleID: AppIdentity.current.bundleID) }
             catch {
                 resetFailed = true
-                app.accessibility.openSettings()
+                SystemAccessibilityProbe.openSettings()
             }
+            await app.refreshAccess()
+            resetting = false
         }
     }
 }

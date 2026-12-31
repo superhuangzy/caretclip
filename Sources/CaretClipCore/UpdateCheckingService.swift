@@ -39,19 +39,22 @@ public final class GitHubReleaseChecker: UpdateCheckingService {
     private let scheduler: any Scheduler
     private let clock: any Clock
     private let currentVersion: String
+    private let saveCache: @MainActor (ReleaseCache) -> Void
     private var cancelTimer: Cancellation?
     private var generation = 0
     private static let daily: TimeInterval = 86400
     private static let endpoint = URL(string: "https://api.github.com/repos/superhuangzy/caretclip/releases/latest")!
 
     public init(http: any HTTPClient, scheduler: any Scheduler, clock: any Clock,
-                currentVersion: String = AppIdentity.marketingVersion, cache: ReleaseCache = ReleaseCache())
+                currentVersion: String = AppIdentity.marketingVersion, cache: ReleaseCache = ReleaseCache(),
+                saveCache: @escaping @MainActor (ReleaseCache) -> Void = { _ in })
     {
         self.http = http
         self.scheduler = scheduler
         self.clock = clock
         self.currentVersion = currentVersion
         self.cache = cache
+        self.saveCache = saveCache
         if let release = cache.release { try? evaluate(release) }
     }
 
@@ -112,6 +115,7 @@ public final class GitHubReleaseChecker: UpdateCheckingService {
             try evaluate(release)
             updated.checkedAt = clock.now
             cache = updated
+            saveCache(updated)
         } catch {
             status = .unavailable
         }

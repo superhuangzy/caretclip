@@ -8,6 +8,10 @@ public enum CapturePause: Sendable, Equatable {
     case manual
     case timed(until: Date)
     case ignoreNextCopy
+
+    public static func remainingMinutes(until deadline: Date, at now: Date) -> Int {
+        max(0, Int(ceil(deadline.timeIntervalSince(now) / 60)))
+    }
 }
 
 public actor CapturePipeline {
@@ -32,6 +36,15 @@ public actor CapturePipeline {
     public func resume() {
         state = pasteboard.accessBehavior == .alwaysDeny ? .accessDenied : .active
         lastChangeCount = pasteboard.changeCount
+    }
+
+    func refreshAccess() -> PasteboardAccessBehavior {
+        let access = pasteboard.accessBehavior
+        if (access == .alwaysDeny) != (state == .accessDenied) {
+            state = access == .alwaysDeny ? .accessDenied : .active
+            lastChangeCount = pasteboard.changeCount
+        }
+        return access
     }
 
     public func setPrivacy(_ privacy: CapturePrivacy) {
@@ -63,10 +76,8 @@ public actor CapturePipeline {
     nonisolated var changeCount: Int { pasteboard.changeCount }
 
     public func pollNow(source fallback: ClipSource = .unknown, matching expected: Int? = nil) -> CapturedClip? {
-        if pasteboard.accessBehavior == .alwaysDeny || state == .accessDenied {
-            resume()
-            return nil
-        }
+        let wasDenied = state == .accessDenied
+        guard refreshAccess() != .alwaysDeny, !wasDenied else { return nil }
         if case let .paused(.timed(until)) = state, clock.now >= until {
             resume()
             return nil

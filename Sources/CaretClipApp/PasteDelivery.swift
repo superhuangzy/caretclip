@@ -41,14 +41,22 @@ struct SystemKeyboardLayoutKeyCodeResolver: KeyboardLayoutKeyCodeResolver {
 }
 
 struct SystemPasteEventPoster: PasteEventPoster {
-    nonisolated func postPaste(keyCode: CGKeyCode) async throws {
-        try await Task.sleep(for: .milliseconds(30))
+    nonisolated static func waitForRelease(
+        clock: some _Concurrency.Clock<Duration> = ContinuousClock(),
+        flags: @Sendable () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
+    ) async throws {
+        try await clock.sleep(for: .milliseconds(30))
         let interference: CGEventFlags = [.maskShift, .maskAlternate, .maskControl]
-        let deadline = ContinuousClock.now + .milliseconds(180)
-        while ContinuousClock.now < deadline, !CGEventSource.flagsState(.hidSystemState).intersection(interference).isEmpty {
-            try await Task.sleep(for: .milliseconds(5))
+        let deadline = clock.now.advanced(by: .milliseconds(180))
+        while clock.now < deadline, !flags().intersection(interference).isEmpty {
+            let next = clock.now.advanced(by: .milliseconds(5))
+            try await clock.sleep(until: min(deadline, next), tolerance: .zero)
         }
         try Task.checkCancellation()
+    }
+
+    nonisolated func postPaste(keyCode: CGKeyCode) async throws {
+        try await Self.waitForRelease()
         guard CGPreflightPostEventAccess(),
               let source = CGEventSource(stateID: .privateState),
               let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),

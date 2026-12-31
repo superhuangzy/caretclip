@@ -63,12 +63,24 @@ public protocol PowerActivityController: Sendable {
     func endActivity()
 }
 
+public struct AccessibilityFocus: Equatable, Sendable {
+    public var caret: CGRect?
+    public var control: CGRect?
+    public var isSecure: Bool
+
+    public init(caret: CGRect? = nil, control: CGRect? = nil, isSecure: Bool = false) {
+        self.caret = caret
+        self.control = control
+        self.isSecure = isSecure
+    }
+}
+
 @MainActor
 public protocol AccessibilityProbe: Sendable {
     var axTrusted: Bool { get }
     var postEventAccess: Bool { get }
     var isSecureEventInputEnabled: Bool { get }
-    func focusedElement() async -> (caret: CGRect?, control: CGRect?, isSecure: Bool)
+    func focusedElement() async -> AccessibilityFocus
     func requestAccess()
     func resetAccessibility(bundleID: String) async throws
 }
@@ -85,12 +97,15 @@ public protocol PasteEventPoster: Sendable {
 
 public enum LoginItemStatus: Sendable {
     case enabled, notRegistered, requiresApproval, notFound
+
+    public var canToggle: Bool { self == .enabled || self == .notRegistered }
 }
 
 @MainActor
 public protocol LoginItemClient: Sendable {
     var status: LoginItemStatus { get }
     var launchedAsLoginItem: Bool { get }
+    func refresh()
     func setEnabled(_ enabled: Bool) async throws
     func openSystemSettingsLoginItems()
 }

@@ -52,7 +52,8 @@ final class QuickPanelController {
             pointer: NSEvent.mouseLocation, size: size, statusItem: app.statusItemFrame()
         )
         let clips = await (try? rows) ?? []
-        guard state.isVisible, let resolved else {
+        guard state.isVisible else { return }
+        guard let resolved else {
             dismiss()
             return
         }
@@ -115,7 +116,10 @@ final class QuickPanelController {
 
     func dismiss(cancelAction: Bool = true) {
         generation += 1
-        if cancelAction { action?.cancel() }
+        if cancelAction {
+            app.panelEvents.cancelPending()
+            action?.cancel()
+        }
         search?.cancel()
         search = nil
         app.stopWatchingCycle()
@@ -155,7 +159,9 @@ final class QuickPanelController {
             let target = event.window ?? NSApp.keyWindow
             let internalWindow = target === window || target === preview.window
             if event.type == .keyDown || event.type == .keyUp {
-                return internalWindow && input.handle(event) ? nil : event
+                guard internalWindow else { return event }
+                let document = state.preview.mode != .hidden && preview.window.isVisible ? preview.textView : nil
+                return input.handle(event, preview: document) ? nil : event
             }
             if !internalWindow, !input.composition.characterPickerVisible { dismiss() }
             return event

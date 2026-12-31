@@ -1,22 +1,38 @@
 import AppKit
 import CaretClipCore
 
+/// A second press or release may be waiting for a first press to finish polling or placing the panel.
+@MainActor
+final class PanelEventQueue {
+    private var generation = 0
+    private(set) var pending: Task<Void, Never>?
+
+    func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        pending = Task { [pending, generation] in
+            await pending?.value
+            guard generation == self.generation else { return }
+            await operation()
+        }
+    }
+
+    func cancelPending() { generation += 1 }
+}
+
 @MainActor @Observable
 final class AppContainer {
     let store: ClipStore
     let clock = SystemClock()
     let scheduler = SystemScheduler()
-    let loginItem: SystemLoginItemClient
-    let pasteboard = SystemPasteboardClient()
-    let accessibility = SystemAccessibilityProbe()
+    let loginItem: any LoginItemClient
+    let accessibility: any AccessibilityProbe
     let keyboard = SystemKeyboardLayoutKeyCodeResolver()
     let files = SystemFileExistenceProber()
-    let updates: GitHubReleaseChecker
+    let updates: any UpdateCheckingService
     let capture: CaptureCoordinator
     let paste: PasteCoordinator
     let panel: QuickPanelState
     private let shortcuts = GlobalShortcuts()
-    private let defaults: UserDefaults
+    private let savePreferences: (AppPreferences) -> Void
     private let startedAt: Date
     private var cancelMaintenance: Cancellation?
     private(set) var warmup: Task<Void, Never>?
@@ -27,7 +43,7 @@ final class AppContainer {
     var preferences: AppPreferences {
         didSet {
             guard preferences != oldValue else { return }
-            save(preferences, key: "preferences")
+            savePreferences(preferences)
             panel.preferences = preferences
             if preferences.privacy != oldValue.privacy {
                 Task { await capture.pipeline.setPrivacy(preferences.privacy) }
@@ -50,19 +66,36 @@ final class AppContainer {
     var showGeneralSettings: (() -> Void)?
     var showWelcome: (() -> Void)?
     private(set) var isRestarting = false
-    private var pendingEvent: Task<Void, Never>?
+    let panelEvents = PanelEventQueue()
 
-    init(loginItem: SystemLoginItemClient, startedAt: Date) throws {
+    convenience init(loginItem: any LoginItemClient, startedAt: Date) throws {
+        let defaults = UserDefaults(suiteName: AppIdentity.current.defaultsDomain) ?? .standard
+        func save(_ value: some Encodable, key: String) {
+            do { try defaults.set(PropertyListEncoder().encode(value), forKey: key) }
+            catch { DiagnosticCategory.storage.log.error("Preference encoding failed") }
+        }
+        let decoder = PropertyListDecoder()
+        var preferences = try defaults.data(forKey: "preferences").map { try decoder.decode(AppPreferences.self, from: $0) } ?? AppPreferences()
+        AppShortcut.removePanelConflicts(in: &preferences)
+        let cache = defaults.data(forKey: "releaseCache").flatMap { try? decoder.decode(ReleaseCache.self, from: $0) }
+        let updates = GitHubReleaseChecker(http: URLSessionHTTPClient(), scheduler: SystemScheduler(), clock: SystemClock(),
+                                           cache: cache ?? ReleaseCache()) { save($0, key: "releaseCache") }
+        let store = try ClipStore(clock: SystemClock(), retentionPolicy: preferences.retentionPolicy)
+        self.init(loginItem: loginItem, startedAt: startedAt, preferences: preferences, updates: updates, store: store,
+                  pasteboard: SystemPasteboardClient(), accessibility: SystemAccessibilityProbe()) { save($0, key: "preferences") }
+    }
+
+    init(loginItem: any LoginItemClient, startedAt: Date, preferences: AppPreferences, updates: any UpdateCheckingService,
+         store: ClipStore, pasteboard: any PasteboardClient, accessibility: any AccessibilityProbe,
+         savePreferences: @escaping (AppPreferences) -> Void)
+    {
         self.loginItem = loginItem
         self.startedAt = startedAt
-        let defaults = UserDefaults(suiteName: AppIdentity.current.defaultsDomain) ?? .standard
-        self.defaults = defaults
-        let decoder = PropertyListDecoder()
-        let preferences = try defaults.data(forKey: "preferences").map { try decoder.decode(AppPreferences.self, from: $0) } ?? AppPreferences()
         self.preferences = preferences
-        let cache = defaults.data(forKey: "releaseCache").flatMap { try? decoder.decode(ReleaseCache.self, from: $0) }
-        updates = GitHubReleaseChecker(http: URLSessionHTTPClient(), scheduler: scheduler, clock: clock, cache: cache ?? ReleaseCache())
-        store = try ClipStore(clock: clock, retentionPolicy: preferences.retentionPolicy)
+        self.updates = updates
+        self.store = store
+        self.accessibility = accessibility
+        self.savePreferences = savePreferences
         let pipeline = CapturePipeline(pasteboard: pasteboard, clock: clock)
         capture = CaptureCoordinator(
             pipeline: pipeline, workspace: SystemWorkspaceMonitor(pasteboard: pasteboard),
@@ -80,7 +113,7 @@ final class AppContainer {
     }
 
     func start() async {
-        refreshAccess()
+        await refreshAccess()
         await capture.pipeline.setPrivacy(preferences.privacy)
         guard !stopped else { return }
         await capture.start()
@@ -111,7 +144,7 @@ final class AppContainer {
         cancelMaintenance?()
         warmup?.cancel()
         await capture.stop()
-        await pendingEvent?.value
+        await panelEvents.pending?.value
         await onPanelEffect?(panel.isVisible ? .dismiss : .handled)
         await warmup?.value
         try await store.close()
@@ -127,14 +160,8 @@ final class AppContainer {
         }
     }
 
-    private func save(_ value: some Encodable, key: String) {
-        do { try defaults.set(PropertyListEncoder().encode(value), forKey: key) }
-        catch { DiagnosticCategory.storage.log.error("Preference encoding failed") }
-    }
-
     private func observeUpdates() {
         withObservationTracking {
-            _ = updates.cache
             _ = updates.status
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -142,7 +169,6 @@ final class AppContainer {
                 self.observeUpdates()
                 switch self.updates.status {
                 case .upToDate, .updateAvailable:
-                    self.save(self.updates.cache, key: "releaseCache")
                     DiagnosticCategory.update.log.info("Release check completed")
                 case .unavailable: DiagnosticCategory.update.log.error("Release check failed")
                 case .checking, .idle: break
@@ -151,10 +177,14 @@ final class AppContainer {
         }
     }
 
-    func refreshAccess() {
+    func shouldWelcome(relaunched: Bool) -> Bool {
+        preferences.shouldWelcome(launchedAsLoginItem: loginItem.launchedAsLoginItem, relaunched: relaunched)
+    }
+
+    func refreshAccess() async {
+        clipboardAccess = await capture.refreshAccess()
         var current = preferences
         access = current.accessibility(axTrusted: accessibility.axTrusted, postEventAccess: accessibility.postEventAccess)
-        clipboardAccess = pasteboard.accessBehavior
         loginItem.refresh()
         current.launchAtLogin = loginItem.status == .enabled
         if current != preferences { preferences = current }
@@ -189,12 +219,9 @@ final class AppContainer {
         shortcuts.stopWatching()
     }
 
-    /// A second press or release may arrive while the first press is still polling or placing the panel.
     func sendPanelEvent(_ event: PanelEvent) {
         guard !stopped else { return }
-        let previous = pendingEvent
-        pendingEvent = Task {
-            await previous?.value
+        panelEvents.enqueue { [self] in
             guard !stopped else { return }
             await handlePanelEvent(event)
         }
@@ -205,7 +232,7 @@ final class AppContainer {
         let interval = opening ? ClipInterval.panelOpen.begin() : nil
         defer { interval?.end() }
         if opening {
-            refreshAccess()
+            await refreshAccess()
             await capture.pollNow()
             guard !stopped else { return }
         }

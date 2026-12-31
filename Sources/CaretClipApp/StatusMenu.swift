@@ -57,7 +57,7 @@ final class StatusMenu: NSMenu {
         case .paused(.ignoreNextCopy):
             add(.resume, L10n.string("menu.resumeIgnoring"))
         case let .paused(.timed(until)):
-            let minutes = max(0, Int(ceil(until.timeIntervalSince(now) / 60)))
+            let minutes = CapturePause.remainingMinutes(until: until, at: now)
             add(.resume, L10n.string("menu.resumeTimed", minutes))
         case .active, .accessDenied:
             let enabled = capture == .active

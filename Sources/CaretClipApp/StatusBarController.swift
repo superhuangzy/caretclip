@@ -50,7 +50,13 @@ final class StatusBarController: NSObject, NSWindowDelegate {
             return
         }
 
-        app.refreshAccess()
+        Task {
+            await app.refreshAccess()
+            showMenu(at: button)
+        }
+    }
+
+    private func showMenu(at button: NSStatusBarButton) {
         let menu = StatusMenu(preferences: app.preferences, capture: app.capture.state, access: app.access,
                               updateVersion: app.updates.availableUpdate?.version, now: app.clock.now)
         menu.onSelect = { [weak self] command in
@@ -127,10 +133,9 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         let tab = visible(settings?.window) ? settings?.selectedTab : nil
         if visible(welcome?.window) || tab == .general {
             if cancelAccess == nil {
-                app.refreshAccess()
-                cancelAccess = app.scheduler.schedule(after: 1, repeating: 1, tolerance: 0) { [weak self] in
+                cancelAccess = app.scheduler.schedule(after: 0, repeating: 1, tolerance: 0) { [weak self] in
                     guard let self, cancelAccess != nil else { return }
-                    app.refreshAccess()
+                    await app.refreshAccess()
                 }
             }
         } else {

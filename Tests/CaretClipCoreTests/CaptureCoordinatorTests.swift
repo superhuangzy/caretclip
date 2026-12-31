@@ -131,6 +131,40 @@ func queuedDeactivationCannotReadANewerCopyFromAnExcludedApp(switchedAgain: Bool
     #expect(await pipeline.pollNow(source: editor)?.clip.source == editor)
 }
 
+@MainActor @Test func accessRefreshDuringManualPauseShowsDenialAndSkipsStaleCopiesOnRecovery() async {
+    let board = FakePasteboard()
+    let environment = FakeEnvironment()
+    var results: [CapturedClip] = []
+    let capture = CaptureCoordinator(
+        pipeline: CapturePipeline(pasteboard: board, clock: FakeClock()),
+        workspace: environment, scheduler: environment, power: environment
+    ) { results.append($0) }
+    await capture.start()
+    await capture.pause(.manual)
+    #expect(await capture.refreshAccess() == .default)
+    #expect(capture.state == .paused(.manual))
+    #expect(environment.timer == nil)
+    board.accessBehavior = .alwaysDeny
+    #expect(await capture.refreshAccess() == .alwaysDeny)
+    #expect(capture.state == .accessDenied)
+    #expect(AppPreferences().statusNotice(capture: capture.state, access: .granted, updateAvailable: false) == .recoverClipboard)
+    #expect(environment.timer != nil)
+    #expect(environment.acquisitions == 1)
+    board.copy([["public.plain-text": Data("denied".utf8)]])
+    board.accessBehavior = .alwaysAllow
+    #expect(await capture.refreshAccess() == .alwaysAllow)
+    #expect(capture.state == .active)
+    #expect(environment.acquisitions == 2)
+    await capture.pollNow()
+    #expect(board.requested.isEmpty)
+    board.copy([["public.plain-text": Data("new".utf8)]])
+    #expect(await capture.refreshAccess() == .alwaysAllow)
+    #expect(board.requested.isEmpty)
+    await capture.pollNow()
+    #expect(results.map(\.payload) == [.plainText("new")])
+    await capture.stop()
+}
+
 @MainActor @Test func timedPauseAndDenialControlPowerAndResumption() async {
     let board = FakePasteboard()
     let clock = FakeClock()

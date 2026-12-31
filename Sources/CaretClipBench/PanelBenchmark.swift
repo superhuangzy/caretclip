@@ -18,10 +18,10 @@ private enum Anchor: String, CaseIterable, AccessibilityProbe {
     var postEventAccess: Bool { false }
     var isSecureEventInputEnabled: Bool { false }
 
-    func focusedElement() async -> (caret: CGRect?, control: CGRect?, isSecure: Bool) {
+    func focusedElement() async -> AccessibilityFocus {
         let caret = CGRect(x: 500, y: 250, width: 0, height: 18)
         let control = CGRect(x: 490, y: 250, width: 280, height: 32)
-        return (self == .caret ? caret : nil, control, false)
+        return AccessibilityFocus(caret: self == .caret ? caret : nil, control: control)
     }
 
     func requestAccess() {}

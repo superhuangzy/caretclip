@@ -81,13 +81,23 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         return true
     }
 
-    func handle(_ event: NSEvent) -> Bool {
+    static func copyTarget(responder: NSTextView?, editor: NSTextView?, preview: NSTextView?) -> NSTextView? {
+        [responder, editor, preview].compactMap(\.self).first { $0.selectedRange().length > 0 }
+    }
+
+    func handle(_ event: NSEvent, preview: NSTextView? = nil) -> Bool {
         let code = Int(event.keyCode)
         if event.type == .keyUp { return code == kVK_Space && send(.spaceUp) }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let responder = (event.window ?? NSApp?.keyWindow)?.firstResponder as? NSTextView
-        let selection = (responder?.selectedRange().length ?? 0) > 0
-        if let key = shortcut(code: event.keyCode, flags: flags, hasSelection: selection) {
+        if let key = keyboard.panelShortcut(code: event.keyCode, flags: flags) {
+            if case .copy = key, let target = Self.copyTarget(responder: responder, editor: editor, preview: preview) {
+                if target === responder { return send(.copy(hasSelection: true)) }
+                let input = composition
+                guard !input.hasMarkedText, !input.characterPickerVisible else { return false }
+                target.copy(nil)
+                return true
+            }
             if event.isARepeat, key == .togglePin || key == .delete { return true }
             return send(key)
         }
@@ -112,33 +122,6 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         }
     }
 
-    func shortcut(code: CGKeyCode, flags: NSEvent.ModifierFlags, hasSelection: Bool = false) -> QuickPanelKey? {
-        let key = Int(code)
-        switch flags.intersection([.command, .shift, .option, .control]) {
-        case .command, [.command, .shift]:
-            let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-            if let index = digits.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
-            guard !flags.contains(.shift) else { return nil }
-            if key == kVK_Return || key == kVK_ANSI_KeypadEnter { return .commandEnter }
-            if code == keyboard.keyCode(for: "c") { return .copy(hasSelection: hasSelection) }
-            if code == keyboard.keyCode(for: ",") { return .settings }
-        case .option:
-            if key == kVK_Delete { return .delete }
-            if key == kVK_UpArrow { return .optionUp }
-            if key == kVK_DownArrow { return .optionDown }
-            if code == keyboard.keyCode(for: "p", command: false) { return .togglePin }
-        case .control:
-            if code == keyboard.keyCode(for: "n", command: false) { return .controlN }
-            if code == keyboard.keyCode(for: "p", command: false) { return .controlP }
-        case []:
-            if key == kVK_Space { return .spaceDown }
-            if key == kVK_PageUp { return .pageUp }
-            if key == kVK_PageDown { return .pageDown }
-        default: break
-        }
-        return nil
-    }
-
     func command(_ selector: Selector, flags: NSEvent.ModifierFlags, keyCode: CGKeyCode? = nil) -> QuickPanelKey? {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
@@ -157,6 +140,35 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         case #selector(NSResponder.insertBacktab(_:)): return .backTab
         default: return nil
         }
+    }
+}
+
+extension SystemKeyboardLayoutKeyCodeResolver {
+    func panelShortcut(code: CGKeyCode, flags: NSEvent.ModifierFlags) -> QuickPanelKey? {
+        let key = Int(code)
+        switch flags.intersection([.command, .shift, .option, .control]) {
+        case .command, [.command, .shift]:
+            let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+            if let index = digits.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
+            guard !flags.contains(.shift) else { return nil }
+            if key == kVK_Return || key == kVK_ANSI_KeypadEnter { return .commandEnter }
+            if code == keyCode(for: "c") { return .copy(hasSelection: false) }
+            if code == keyCode(for: ",") { return .settings }
+        case .option:
+            if key == kVK_Delete { return .delete }
+            if key == kVK_UpArrow { return .optionUp }
+            if key == kVK_DownArrow { return .optionDown }
+            if code == keyCode(for: "p", command: false) { return .togglePin }
+        case .control:
+            if code == keyCode(for: "n", command: false) { return .controlN }
+            if code == keyCode(for: "p", command: false) { return .controlP }
+        case []:
+            if key == kVK_Space { return .spaceDown }
+            if key == kVK_PageUp { return .pageUp }
+            if key == kVK_PageDown { return .pageDown }
+        default: break
+        }
+        return nil
     }
 }
 

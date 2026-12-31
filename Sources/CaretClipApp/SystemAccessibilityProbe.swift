@@ -3,39 +3,51 @@ import ApplicationServices
 import Carbon
 import CaretClipCore
 
-private typealias Focus = (caret: CGRect?, control: CGRect?, isSecure: Bool)
-
 @MainActor
 struct SystemAccessibilityProbe: AccessibilityProbe {
     var axTrusted: Bool { AXIsProcessTrusted() }
     var postEventAccess: Bool { CGPreflightPostEventAccess() }
     var isSecureEventInputEnabled: Bool { IsSecureEventInputEnabled() }
 
-    func focusedElement() async -> (caret: CGRect?, control: CGRect?, isSecure: Bool) {
-        guard !isSecureEventInputEnabled else { return (nil, nil, true) }
-        guard axTrusted else { return (nil, nil, false) }
-        let deadline = DispatchTime.now() + .milliseconds(200)
-        let (results, continuation) = AsyncStream<Focus>.makeStream()
-        // AX IPC is synchronous and can outlive task cancellation. Bound the entire lookup, including focus.
-        let queue = DispatchQueue.global(qos: .userInitiated)
-        queue.asyncAfter(deadline: deadline) { continuation.finish() }
-        queue.async {
-            defer { continuation.finish() }
-            if let query = CaretQuery(deadline: deadline) {
-                let focus = query.resolve()
-                if DispatchTime.now() < deadline { continuation.yield(focus) }
+    func focusedElement() async -> AccessibilityFocus {
+        guard !isSecureEventInputEnabled else { return AccessibilityFocus(isSecure: true) }
+        guard axTrusted else { return AccessibilityFocus() }
+        return await Self.queryFocus(clock: ContinuousClock()) { deadline, reply in
+            // Synchronous AX IPC can outlive task cancellation. Keep it off the cooperative executor.
+            DispatchQueue.global(qos: .userInitiated).async {
+                reply(CaretQuery(deadline: deadline)?.resolve() ?? AccessibilityFocus())
             }
         }
-        for await result in results { return result }
-        return (nil, nil, false)
+    }
+
+    static func queryFocus<C: _Concurrency.Clock<Duration>>(
+        clock: C, start: (C.Instant, @escaping @Sendable (AccessibilityFocus) -> Void) -> Void
+    ) async -> AccessibilityFocus {
+        guard !Task.isCancelled else { return AccessibilityFocus() }
+        let deadline = clock.now.advanced(by: .milliseconds(200))
+        let (results, continuation) = AsyncStream<AccessibilityFocus>.makeStream()
+        let timeout = Task {
+            try await clock.sleep(until: deadline, tolerance: .zero)
+            continuation.finish()
+        }
+        defer {
+            timeout.cancel()
+            continuation.finish()
+        }
+        start(deadline) { focus in
+            if clock.now < deadline { continuation.yield(focus) }
+            continuation.finish()
+        }
+        for await result in results where !Task.isCancelled { return result }
+        return AccessibilityFocus()
     }
 
     func requestAccess() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        openSettings()
+        Self.openSettings()
     }
 
-    func openSettings() {
+    static func openSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
@@ -49,17 +61,19 @@ struct SystemAccessibilityProbe: AccessibilityProbe {
             process.waitUntilExit()
             guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteNoPermission) }
         }.value
-        openSettings()
+        Self.openSettings()
     }
 }
 
 private struct CaretQuery {
     let element: AXUIElement
-    let deadline: DispatchTime
+    let deadline: ContinuousClock.Instant
 
-    init?(deadline: DispatchTime) {
+    init?(deadline: ContinuousClock.Instant) {
+        let remaining = deadline - ContinuousClock.now
+        guard remaining > .zero else { return nil }
         let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.2)
+        AXUIElementSetMessagingTimeout(system, Float(remaining / .seconds(1)))
         var focus: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focus) == .success,
               let focus, CFGetTypeID(focus) == AXUIElementGetTypeID() else { return nil }
@@ -67,26 +81,26 @@ private struct CaretQuery {
         self.deadline = deadline
     }
 
-    func resolve() -> Focus {
+    func resolve() -> AccessibilityFocus {
         let subrole = read(kAXSubroleAttribute) as? String
         let role = read(kAXRoleAttribute) as? String
         guard role != kAXSecureTextFieldSubrole, subrole != kAXSecureTextFieldSubrole,
-              !IsSecureEventInputEnabled() else { return (nil, nil, true) }
+              !IsSecureEventInputEnabled() else { return AccessibilityFocus(isSecure: true) }
         let search = subrole == kAXSearchFieldSubrole
         let control = frame()
         let caret = markerBounds() ?? insertionBounds(search: search) ?? lineBounds()
         let compact = role == kAXTextFieldRole || role == kAXComboBoxRole || search
         if let caret, control?.insetBy(dx: -32, dy: -32).contains(CGPoint(x: caret.minX, y: caret.midY)) != false {
-            return (caret, nil, false)
+            return AccessibilityFocus(caret: caret)
         }
-        if compact, let control, control.height <= 80 { return (nil, control, false) }
-        return (nil, nil, false)
+        if compact, let control, control.height <= 80 { return AccessibilityFocus(control: control) }
+        return AccessibilityFocus()
     }
 
     private func read(_ key: String, parameter: CFTypeRef? = nil) -> CFTypeRef? {
-        let now = DispatchTime.now()
-        guard now < deadline else { return nil }
-        AXUIElementSetMessagingTimeout(element, Float(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1e9)
+        let remaining = deadline - ContinuousClock.now
+        guard remaining > .zero else { return nil }
+        AXUIElementSetMessagingTimeout(element, Float(remaining / .seconds(1)))
         var value: CFTypeRef?
         let status: AXError = if let parameter {
             AXUIElementCopyParameterizedAttributeValue(element, key as CFString, parameter, &value)
