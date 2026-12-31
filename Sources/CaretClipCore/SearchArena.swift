@@ -33,7 +33,15 @@ struct SearchArena: Sendable {
                pinyin_initials, source_display_name, copy_count + paste_count FROM clips
         """
         if firstPage {
-            sql += " ORDER BY pinned_at DESC, CASE WHEN pinned_at IS NULL THEN last_activity_at END DESC, row_id DESC LIMIT 50"
+            // Even a page filled with pins needs the default selection and all nine ordinary slots before Cycle.
+            sql += """
+             WHERE row_id IN (
+                SELECT row_id FROM (SELECT row_id FROM clips ORDER BY pinned_at DESC,
+                    CASE WHEN pinned_at IS NULL THEN last_activity_at END DESC, row_id DESC LIMIT 50)
+                UNION
+                SELECT row_id FROM (SELECT row_id FROM clips WHERE pinned_at IS NULL ORDER BY last_activity_at DESC, row_id DESC LIMIT 9)
+            )
+            """
         } else {
             sql += " ORDER BY row_id"
         }

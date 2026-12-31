@@ -93,7 +93,7 @@ public final class QuickPanelState {
         let cycling = phase == .cycling
         phase = .toggle
         // Shift belongs to the trigger shortcut, never to the output format.
-        return cycling && !hasMarkedText && !characterPickerVisible ? paste(.original) : .handled
+        return cycling && !hasMarkedText && !characterPickerVisible ? paste(.original, forcePaste: true) : .handled
     }
 
     @discardableResult

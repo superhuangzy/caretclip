@@ -70,6 +70,27 @@ struct PasteCoordinatorTests {
 }
 
 extension PasteCoordinatorTests {
+    @Test(arguments: [DefaultPasteAction.copyOnly, .autoPaste], [true, false])
+    func cycleReleaseAlwaysRequestsOriginalPaste(mode: DefaultPasteAction, allowed: Bool) async throws {
+        let fixture = try await QuickPanelTests()
+        let panel = fixture.panel
+        var preferences = AppPreferences()
+        preferences.defaultPaste = mode
+        panel.hotKeyDown(preferences: preferences)
+        panel.apply(fixture.results, query: "", filter: .all)
+        panel.hotKeyDown(preferences: preferences)
+        guard case let .paste(id, action, force) = panel.modifiersReleased() else {
+            Issue.record("Cycle release did not request a paste")
+            return
+        }
+        #expect(id == fixture.ordinary[1])
+        #expect(action == .original)
+        probe.postEventAccess = allowed
+        let result = try await perform(action, rich, mode: mode, forcePaste: force)
+        #expect(result == (allowed ? .pasted(skippedFiles: 0) : .copied(skippedFiles: 0, showPasteHint: true)))
+        #expect(delivery.board.types.contains("public.rtf"))
+    }
+
     @Test func defaultCopyAndExplicitCopyNeverPostButCommandEnterOverridesOnce() async throws {
         for action in [PasteAction.original, .plainText, .copyOnly] {
             let result = try await perform(action, rich, mode: .copyOnly)

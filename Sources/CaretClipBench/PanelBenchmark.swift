@@ -89,7 +89,7 @@ extension Benchmark {
                 defer { interval.end() }
                 let start = Stopwatch()
                 panel.open(pointer: pointer)
-                let result = try await store.searchPrefix("", limit: 50)
+                let result = try await store.searchPrefix("", limit: .max)
                 panel.apply(result, query: "", filter: .all)
                 let visible = try await store.clips(for: Array(result.hits.prefix(9)))
                 let placement = await PanelPlacement.resolve(strategy: .caretFirst, probe: probe, screens: [screen],

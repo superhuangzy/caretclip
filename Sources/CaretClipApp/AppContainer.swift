@@ -224,7 +224,7 @@ final class AppContainer {
         if effect == .open {
             DiagnosticCategory.panel.log.debug("Opening history")
             do {
-                let first = try await store.searchPrefix("", limit: 50)
+                let first = try await store.searchPrefix("", limit: .max)
                 panel.apply(first, query: "", filter: .all)
             } catch {
                 DiagnosticCategory.search.log.error("Initial history query failed")

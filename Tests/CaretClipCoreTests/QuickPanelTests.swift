@@ -43,6 +43,22 @@ struct QuickPanelTests {
         #expect(panel.selectedID == nil)
         #expect(panel.hits.isEmpty)
     }
+
+    @Test(arguments: [42, 50, 75])
+    func pinnedFirstPageStillStartsCycleAtTheNewestOrdinaryClip(pins: Int) async throws {
+        for index in 1 ..< pins {
+            var item = fixture.capture(.plainText("pin \(index)"))
+            item.clip.pinnedAt = fixture.clock.now
+            try await store.save(item)
+        }
+        panel.hotKeyDown()
+        try await panel.apply(store.searchPrefix("", limit: .max), query: "", filter: .all)
+        #expect(panel.selectedID == ordinary.first)
+        #expect(panel.slots == Array(ordinary.prefix(9)))
+        panel.hotKeyDown()
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary[1])
+    }
 }
 
 extension QuickPanelTests {
@@ -274,7 +290,7 @@ extension QuickPanelTests {
         panel.apply(results, query: "", filter: .all)
         for _ in 1 ... 12 { panel.hotKeyDown() }
         #expect(panel.selectedID == ordinary[1])
-        #expect(panel.modifiersReleased() == .paste(ordinary[1], .original))
+        #expect(panel.modifiersReleased() == .paste(ordinary[1], .original, forcePaste: true))
         #expect(panel.modifiersReleased() == .handled)
         panel.close()
         for cancelWithEscape in [true, false] {
