@@ -1,3 +1,4 @@
+@testable import CaretClipApp
 import Foundation
 import Testing
 
@@ -15,4 +16,22 @@ import Testing
     #expect(info["CFBundleShortVersionString"] as? String == "$(MARKETING_VERSION)")
     #expect(info["CFBundleVersion"] as? String == "$(CURRENT_PROJECT_VERSION)")
     #expect(info["LSMinimumSystemVersion"] as? String == "$(MACOSX_DEPLOYMENT_TARGET)")
+}
+
+@Test func onlyAnExplicitPositivePredecessorRequestsSilentRelaunch() {
+    let option = "--relaunched-from-pid"
+    for arguments in [[], [option], [option, "0"], [option, "-1"], [option, "abc"]] {
+        #expect(AppLaunch(arguments: arguments).previousPID == nil)
+    }
+    #expect(AppLaunch(arguments: ["CaretClip", option, "124"]).previousPID == 124)
+}
+
+@Test func simultaneousStartsCannotOpenTheSameHistory() throws {
+    let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let first = try #require(try AppLaunch.claimDirectory(directory))
+    #expect(try AppLaunch.claimDirectory(directory) == nil)
+    try first.close()
+    let next = try #require(try AppLaunch.claimDirectory(directory))
+    try next.close()
 }

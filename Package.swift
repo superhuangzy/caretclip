@@ -16,6 +16,7 @@ let package = Package(
         .executable(name: "CaretClipDev", targets: ["CaretClipDev"]),
         .executable(name: "CaretClipBench", targets: ["CaretClipBench"]),
     ],
+    traits: ["SwiftUIRecorder", .default(enabledTraits: usesCLT ? [] : ["SwiftUIRecorder"])],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
         .package(url: "https://github.com/sindresorhus/KeyboardShortcuts.git", exact: "2.4.0"),
@@ -27,7 +28,10 @@ let package = Package(
         ),
         .target(
             name: "CaretClipApp",
-            dependencies: ["CaretClipCore", usesCLT ? "KeyboardShortcutsCLT" : "KeyboardShortcuts"],
+            dependencies: [
+                "CaretClipCore",
+                .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts", condition: .when(traits: ["SwiftUIRecorder"])),
+            ] + (usesCLT ? ["KeyboardShortcutsCLT"] : []),
             resources: [.process("Resources")]
         ),
         .executableTarget(name: "CaretClipDev", dependencies: ["CaretClipApp"]),
