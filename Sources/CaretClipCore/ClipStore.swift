@@ -57,7 +57,7 @@ public actor ClipStore {
             db.add(function: DatabaseFunction("search_bytes", argumentCount: 1, pure: true) { values in
                 guard var bytes = Data.fromDatabaseValue(values[0]) else { return nil }
                 // FTS5 and its external content reader must see the same length-preserving projection.
-                if bytes.contains(0) {
+                if bytes.withUnsafeBytes({ (buffer: UnsafeRawBufferPointer) in buffer.contains(0) }) {
                     bytes.withUnsafeMutableBytes { buffer in
                         for index in buffer.indices where buffer[index] == 0 { buffer[index] = 32 }
                     }

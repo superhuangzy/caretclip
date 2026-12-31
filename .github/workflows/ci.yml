@@ -32,7 +32,7 @@ jobs:
           swift run -c release CaretClipBench --scale 50k --format json > "$RUNNER_TEMP/bench.json"
           jq -e '
             .runs[0].metrics | map(select(.interval == "search_tier1_and_tier2")) |
-            length == 8 and all(.p95 > 0 and .p95 < 100)
+            length == 9 and all(.p95 > 0 and .p95 < 100)
           ' "$RUNNER_TEMP/bench.json"
       - name: Verify development app
         run: ./Scripts/package-dev-app.sh

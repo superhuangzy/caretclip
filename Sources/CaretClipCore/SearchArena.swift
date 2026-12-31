@@ -162,7 +162,8 @@ struct SearchArena: Sendable {
 
     func supplement(_ hot: RankedResults, in db: Database, pattern: String, query: SearchQuery, now: Double) throws -> ClipSearchResults {
         let rows = try Row.fetchCursor(db, sql: """
-        SELECT rowid, body FROM clips_fts WHERE clips_fts MATCH ?
+        SELECT c.row_id, c.body FROM clips_fts JOIN clip_search c ON c.row_id = clips_fts.rowid
+        WHERE clips_fts MATCH ?
         """, arguments: [pattern])
         var combined = hot
         var fuzzy = FuzzyMatcher()

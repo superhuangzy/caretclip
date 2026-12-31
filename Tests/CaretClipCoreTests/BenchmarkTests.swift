@@ -37,6 +37,9 @@ import Testing
     }
     #expect(rows["Tier 2 long text"]?.budget == 30)
     #expect(rows["Tier 2 file paths"]?.budget == 30)
+    let overlap = try #require(rows["Tier 2 full source promotions"])
+    #expect(overlap.count == 2 && overlap.budget == 30)
+    #expect(overlap.p95 > 0)
     #expect(rows["Panel preparation L1"]?.budget == 50)
     #expect(rows["Panel preparation L2"]?.budget == 50)
     #expect(rows["Panel preparation L3"]?.budget == 25)

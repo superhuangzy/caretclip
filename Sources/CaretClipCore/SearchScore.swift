@@ -32,6 +32,7 @@ struct RankedResults: Sendable {
     let filter: ClipFilter
     let limit: Int
     private var heap: [RankedClip] = []
+    private var promotions: [Int64: RankedClip] = [:]
     private var text = 0
     private var images = 0
     private var files = 0
@@ -43,17 +44,24 @@ struct RankedResults: Sendable {
     }
 
     var page: ClipSearchResults {
-        ClipSearchResults(hits: heap.sorted(by: >).map(\.hit), counts: [
+        var ranked = heap
+        if !promotions.isEmpty {
+            ranked.removeAll { promotions[$0.rowID] != nil }
+            ranked.append(contentsOf: promotions.values)
+        }
+        ranked.sort(by: >)
+        return ClipSearchResults(hits: ranked.prefix(limit).map(\.hit), counts: [
             .all: text + images + files, .text: text, .images: images, .files: files, .pinned: pinned,
         ])
     }
 
     mutating func include(_ candidate: RankedClip) {
         let hit = candidate.hit
-        switch hit.kind {
-        case .plainText, .richText: text += 1
-        case .image: images += 1
-        case .fileList: files += 1
+        switch hit.category {
+        case .text: text += 1
+        case .images: images += 1
+        case .files: files += 1
+        case .all, .pinned: break
         }
         if hit.isPinned { pinned += 1 }
         if accepts(hit) { keep(candidate) }
@@ -64,12 +72,9 @@ struct RankedResults: Sendable {
     }
 
     mutating func promote(_ candidate: RankedClip) {
-        guard accepts(candidate.hit) else { return }
-        if let index = heap.firstIndex(where: { $0.rowID == candidate.rowID }) {
-            siftDown(candidate, from: index)
-        } else {
-            keep(candidate)
-        }
+        // Overlay deep upgrades once, including hot matches originally below the page cutoff.
+        guard limit > 0, accepts(candidate.hit) else { return }
+        promotions[candidate.rowID] = candidate
     }
 
     mutating func merge(_ other: Self) {
@@ -77,10 +82,15 @@ struct RankedResults: Sendable {
         images += other.images
         files += other.files
         pinned += other.pinned
-        for candidate in other.heap { keep(candidate) }
+        if limit == .max { heap.append(contentsOf: other.heap) }
+        else { for candidate in other.heap { keep(candidate) } }
     }
 
     private mutating func keep(_ candidate: RankedClip) {
+        if limit == .max {
+            heap.append(candidate)
+            return
+        }
         if heap.count < limit {
             var index = heap.count
             heap.append(candidate)
@@ -93,11 +103,7 @@ struct RankedResults: Sendable {
             return
         }
         guard limit > 0, candidate > heap[0] else { return }
-        siftDown(candidate, from: 0)
-    }
-
-    private mutating func siftDown(_ candidate: RankedClip, from start: Int) {
-        var index = start
+        var index = 0
         while 2 * index + 1 < heap.count {
             var child = 2 * index + 1
             if child + 1 < heap.count, heap[child + 1] < heap[child] { child += 1 }

@@ -37,7 +37,9 @@ struct SearchQuery: Sendable {
 
         func deepMatch(in body: String, path: Bool) -> SearchScore? {
             let position: Int
-            if original.unicodeScalars.contains(where: \.properties.isCased) {
+            if text.allSatisfy({ $0 < 128 }), let offset = body.utf8.withContiguousStorageIfAvailable({ self.position(in: $0[...]) }) ?? nil {
+                position = offset
+            } else if original.unicodeScalars.contains(where: \.properties.isCased) {
                 guard let range = body.range(of: original, options: [.caseInsensitive, .literal]) else { return nil }
                 position = body.utf8.distance(from: body.startIndex, to: range.lowerBound)
             } else {

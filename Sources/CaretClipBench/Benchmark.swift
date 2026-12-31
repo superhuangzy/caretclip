@@ -79,7 +79,7 @@ struct Benchmark {
             var times: [Double] = []
             for _ in 0 ..< samples {
                 let start = Stopwatch()
-                let result = try await store.searchPrefix(query)
+                let result = try await store.searchPrefix(query, limit: .max)
                 times.append(start.ms)
                 guard result.hits.contains(where: { $0.channel == channel }) else {
                     throw BenchmarkError.invalidSample(query)
@@ -92,7 +92,7 @@ struct Benchmark {
             for _ in 0 ..< samples {
                 let start = Stopwatch()
                 var pages: [ClipSearchResults] = []
-                for try await result in store.search(query) { pages.append(result) }
+                for try await result in store.search(query, limit: .max) { pages.append(result) }
                 times.append(start.ms)
                 guard pages.count == 2, pages[0].hits.isEmpty, pages[1].hits.count == scale.count / 1000,
                       pages[1].hits.allSatisfy({ $0.channel == channel })
@@ -100,6 +100,18 @@ struct Benchmark {
             }
             metrics.append(Metric(.search, "Tier 2 \(name)", samples: times, budget: 30))
         }
+        var promotions: [Double] = []
+        for _ in 0 ..< samples {
+            let start = Stopwatch()
+            var pages: [ClipSearchResults] = []
+            for try await result in store.search("Firefox", limit: .max) { pages.append(result) }
+            promotions.append(start.ms)
+            guard pages.count == 2, pages[0].hits.count > 100, pages[0].hits.allSatisfy({ $0.channel == .source }),
+                  pages[1].hits.filter({ $0.channel == .exact }).count >= scale.count / 100, pages[1].counts == pages[0].counts,
+                  pages[1].hits.count == pages[0].hits.count, Set(pages[1].hits.map(\.id)) == Set(pages[0].hits.map(\.id))
+            else { throw BenchmarkError.invalidSample("source promotions") }
+        }
+        metrics.append(Metric(.search, "Tier 2 full source promotions", samples: promotions, budget: 30))
         return metrics
     }
 }

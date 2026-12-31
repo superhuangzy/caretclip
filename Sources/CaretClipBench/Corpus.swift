@@ -16,11 +16,11 @@ struct Corpus: CaretClipCore.Clock {
     static func clip(_ index: Int) throws -> CapturedClip {
         let random = Int(((seed + UInt64(index)) &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407) >> 32)
         let source = random / 100 % 4
-        let displayName = ["Safari", "Notes", "Terminal", "编辑器"][source]
+        let displayName = ["Firefox", "Notes", "Terminal", "编辑器"][source]
         let copied = Corpus().now.addingTimeInterval(Double(index - 50000) * 60)
         let id = UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, UInt8(index >> 8), UInt8(index % 256)))
         var capture = try CapturedClip(
-            payload: payload(index, random: random),
+            payload: payload(index, source: displayName, random: random),
             source: .application(bundleID: "org.example.app\(source)", displayName: displayName),
             copiedAt: copied, id: id
         )
@@ -29,7 +29,7 @@ struct Corpus: CaretClipCore.Clock {
         return capture
     }
 
-    private static func payload(_ index: Int, random: Int) throws -> ClipPayload {
+    private static func payload(_ index: Int, source: String, random: Int) throws -> ClipPayload {
         // Every thousand contains deep, verifiable FTS hits outside both title and search prefix.
         let offset = index % 1000
         let kind = offset == 0 ? 0 : (offset == 1 ? 4 : random % 100)
@@ -42,7 +42,7 @@ struct Corpus: CaretClipCore.Clock {
             })
         case 4 ..< 9:
             let text = String(repeating: "Reading cache and retrying the request from the previous session.\n", count: 12)
-            return .plainText(text + (offset == 1 ? "离线校验 " : "done ") + String(index))
+            return .plainText(text + source + (offset == 1 ? " 离线校验 " : " done ") + String(index))
         case 9:
             return try png(width: 96 + index % 480, height: 80 + index / 480)
         case 10 ..< 20:

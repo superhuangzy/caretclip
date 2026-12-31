@@ -61,6 +61,29 @@ extension ClipStoreTests {
         }
     }
 
+    @Test func fullSearchPromotesEveryOverlappingSourceHitWithoutDuplicates() async throws {
+        let store = try open()
+        let source = ClipSource.application(bundleID: "org.app", displayName: "Mark")
+        let prefix = String(repeating: "x", count: 512)
+        var ids: [UUID] = []
+        for index in 0 ..< 256 {
+            let clip = CapturedClip(payload: .plainText(prefix + "Mark \(index)"), source: source,
+                                    copiedAt: clock.now.addingTimeInterval(-Double(index)))
+            try await store.save(clip)
+            ids.append(clip.clip.id)
+        }
+        try await store.warmSearch()
+        var pages: [ClipSearchResults] = []
+        for try await page in store.search("mark", limit: .max) { pages.append(page) }
+        try #require(pages.count == 2)
+        #expect(pages[0].hits.allSatisfy { $0.channel == .source })
+        #expect(pages[1].hits.allSatisfy { $0.channel == .exact })
+        for page in pages {
+            #expect(page.hits.map(\.id) == ids)
+            #expect(page.counts[.all] == ids.count)
+        }
+    }
+
     @Test func upgradesLegacyEmptyPinyinAndUnsafePreviewWithoutChangingPayloads() async throws {
         let original = try open()
         let text = capture(.plainText("招商银行"))
