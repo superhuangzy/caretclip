@@ -312,18 +312,19 @@ final class ClipStoreTests {
         #expect(try await store.recent().isEmpty)
     }
 
+    private func sqliteBytes() throws -> Int64 {
+        try ["db.sqlite", "db.sqlite-wal"].reduce(0) { total, name in
+            let size = try #require(data.appending(component: name).resourceValues(forKeys: [.fileSizeKey]).fileSize)
+            return total + Int64(size)
+        }
+    }
+
     @Test func usageIncludesWALAndCountsOnlyExclusiveCASReferencesOnce() async throws {
         let store = try open()
         let text = String(repeating: "a", count: 65537)
         let one = try await store.save(capture(.plainText(text)))
         let two = try await store.save(capture(.richText(plainText: text, rtf: nil, html: nil)))
         let picture = try await store.save(image())
-        func sqliteBytes() throws -> Int64 {
-            try ["db.sqlite", "db.sqlite-wal"].reduce(0) { total, name in
-                let size = try #require(data.appending(component: name).resourceValues(forKeys: [.fileSizeKey]).fileSize)
-                return total + Int64(size)
-            }
-        }
         let usage = try await store.storageUsage()
         #expect(try usage.historyBytes == sqliteBytes() + 65537 + picture.totalPayloadBytes)
         #expect(usage.pinnedBytes == 0)
@@ -396,6 +397,45 @@ final class ClipStoreTests {
         #expect(try await final.load(first.id) == nil)
     }
 
+    private func highEntropyText() -> String {
+        var seed: UInt64 = 97
+        let bytes = (0 ..< 256 * 1024).map { _ -> UInt8 in
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            return UInt8(seed >> 58) + 32
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    @Test(arguments: [true, false])
+    func exclusiveIndexPagesStayWithTheClipsThatOwnThem(indexIsPinned: Bool) async throws {
+        let store = try open()
+        for text in ["y", "z"] {
+            let html = Data(repeating: 120, count: 65536)
+            let item = try await store.save(capture(.richText(plainText: String(repeating: text, count: 512), rtf: nil, html: html)))
+            if !indexIsPinned { try await store.setPinned(true, for: item.id) }
+        }
+        try await store.close()
+        let opened = try open()
+        let baseline = try await opened.storageUsage()
+        let budget = baseline.historyBytes + baseline.pinnedBytes + 65536
+        let indexed = try await opened.save(capture(.plainText(highEntropyText())))
+        if indexIsPinned { try await opened.setPinned(true, for: indexed.id) }
+        let live = try await opened.storageUsage()
+        #expect((indexIsPinned ? live.historyBytes : live.pinnedBytes) <= budget)
+        try await opened.close()
+        let current = try open()
+        let usage = try await current.storageUsage()
+        #expect((indexIsPinned ? usage.historyBytes : usage.pinnedBytes) <= budget)
+        #expect(try usage.historyBytes + usage.pinnedBytes == sqliteBytes() + indexed.totalPayloadBytes)
+        if indexIsPinned {
+            let preview = try await current.previewRetention(RetentionPolicy(byteLimit: budget))
+            #expect(preview.count == 0)
+            #expect(try await current.applyRetention(confirming: preview))
+            try await current.collectGarbage()
+            #expect(try await current.recent().count == 3)
+        }
+    }
+
     @Test func pinnedHighEntropyTextDoesNotChargeItsLargerIndexToCompressibleHistory() async throws {
         let store = try open()
         for text in ["y", "z"] {
@@ -404,12 +444,7 @@ final class ClipStoreTests {
         try await store.close()
         let opened = try open()
         let budget = try await opened.storageUsage().historyBytes + 65536
-        var seed: UInt64 = 97
-        let bytes = (0 ..< 256 * 1024).map { _ -> UInt8 in
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1
-            return UInt8(seed >> 58) + 32
-        }
-        let pin = try await opened.save(capture(.plainText(String(decoding: bytes, as: UTF8.self))))
+        let pin = try await opened.save(capture(.plainText(highEntropyText())))
         try await opened.setPinned(true, for: pin.id)
         try await opened.close()
         let current = try open()

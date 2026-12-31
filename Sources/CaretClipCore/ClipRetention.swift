@@ -20,8 +20,8 @@ private struct StorageAllocation {
     private let candidates: [(id: UUID, bytes: Int64)]
 
     init(_ db: Database, sqliteBytes: Int64, indexWeights: inout [UUID: Int64]) throws {
-        let adjustment = try Self.indexAdjustments(db, cache: &indexWeights)
-        let totalAdjustment = adjustment.values.reduce(0, +)
+        let index = try Self.indexShares(db, cache: &indexWeights)
+        let otherBytes = sqliteBytes - index.values.reduce(0, +)
         // Attribute each exclusive CAS file once, to its newest reference. Mixed ownership is outside both quotas.
         let rows = try Row.fetchCursor(db, sql: """
         WITH ranked AS (
@@ -40,7 +40,7 @@ private struct StorageAllocation {
                 length(CAST(c.preview_title || c.plain_text_prefix || c.pinyin_full || c.pinyin_initials ||
                             coalesce(c.source_bundle_id, '') || coalesce(c.source_display_name, '') AS BLOB)) +
                 coalesce((SELECT sum(coalesce(length(p.inline_data), 0) +
-                    CASE WHEN p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList') THEN p.byte_size ELSE 0 END)
+                    CASE WHEN ? AND p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList') THEN p.byte_size ELSE 0 END)
                     FROM clip_payloads p WHERE p.clip_id = c.id), 0) +
                 coalesce((SELECT sum(length(CAST(path || display_name || ut_type_identifier AS BLOB)))
                     FROM clip_file_snapshots WHERE clip_id = c.id), 0) AS weight
@@ -48,7 +48,7 @@ private struct StorageAllocation {
         )
         SELECT id, pinned_at IS NOT NULL AS pinned, bytes, weight, sum(weight) OVER () AS total
         FROM weights ORDER BY last_activity_at, row_id
-        """)
+        """, arguments: [index.isEmpty])
         var pinnedDatabase: Int64 = 0
         var pinnedBlobs: Int64 = 0
         var historyBlobs: Int64 = 0
@@ -56,12 +56,12 @@ private struct StorageAllocation {
         var cumulativeWeight: Int64 = 0
         var allocated: Int64 = 0
         while let row = try rows.next() {
-            // SQLite pages, compressed FTS segments and WAL frames are shared. Apportion their measured total by logical bytes.
+            // Apportion the remaining shared pages and WAL frames by logical bytes.
             let id: UUID = row["id"]
-            cumulativeWeight += (row["weight"] as Int64) + (adjustment[id] ?? 0)
-            let total = (row["total"] as Int64) + totalAdjustment
-            let throughRow = Int64(Double(sqliteBytes) * Double(cumulativeWeight) / Double(total))
-            let share = throughRow - allocated
+            cumulativeWeight += row["weight"] as Int64
+            let total: Int64 = row["total"]
+            let throughRow = Int64(Double(otherBytes) * Double(cumulativeWeight) / Double(total))
+            let share = throughRow - allocated + (index[id] ?? 0)
             allocated = throughRow
             let external: Int64? = row["bytes"]
             if row["pinned"] as Bool {
@@ -79,17 +79,42 @@ private struct StorageAllocation {
         candidates = (eligible.filter(\.external) + eligible.filter { !$0.external }).map { ($0.id, $0.bytes) }
     }
 
-    /// Equal-size texts can produce very different trigram indexes. Only mixed ownership needs this measurement.
-    private static func indexAdjustments(_ db: Database, cache: inout [UUID: Int64]) throws -> [UUID: Int64] {
+    /// Charge actual FTS pages to their owners. Only a shared index needs per-body compression measurements.
+    private static func indexShares(_ db: Database, cache: inout [UUID: Int64]) throws -> [UUID: Int64] {
+        guard try Bool.fetchOne(db, sql: """
+        SELECT EXISTS(SELECT 1 FROM clips WHERE pinned_at IS NOT NULL)
+           AND EXISTS(SELECT 1 FROM clips WHERE pinned_at IS NULL)
+        """) == true else { return [:] }
         let bodies = try Row.fetchAll(db, sql: """
         SELECT c.id, c.row_id, c.pinned_at IS NOT NULL AS pinned, p.byte_size
         FROM clips c JOIN clip_payloads p ON p.clip_id = c.id
         WHERE p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList')
         """)
-        guard bodies.contains(where: { $0["pinned"] as Bool }),
-              bodies.contains(where: { !($0["pinned"] as Bool) }) else { return [:] }
+        guard let first = bodies.first else { return [:] }
+        let owner: Bool = first["pinned"]
+        if bodies.contains(where: { $0["pinned"] as Bool != owner }) {
+            try measureIndexWeights(db, bodies: bodies, cache: &cache)
+        }
+        var remainingBytes = try Int64.fetchOne(db, sql: """
+        SELECT sum(pgsize) FROM dbstat WHERE aggregate = 1 AND name GLOB 'clips_fts_*'
+        """) ?? 0
+        let weights = bodies.map { body -> (id: UUID, weight: Int64) in
+            let id: UUID = body["id"]
+            return (id, cache[id] ?? body["byte_size"])
+        }
+        var remainingWeight = weights.reduce(Int64(0)) { $0 + $1.weight }
+        var shares: [UUID: Int64] = [:]
+        for (id, weight) in weights where weight > 0 {
+            let share = Int64(Double(remainingBytes) * Double(weight) / Double(remainingWeight))
+            shares[id] = share
+            remainingBytes -= share
+            remainingWeight -= weight
+        }
+        return shares
+    }
+
+    private static func measureIndexWeights(_ db: Database, bodies: [Row], cache: inout [UUID: Int64]) throws {
         var scratch: DatabaseQueue?
-        var adjustment: [UUID: Int64] = [:]
         let projection = try db.cachedStatement(sql: "SELECT CAST(body AS BLOB) FROM clip_search WHERE row_id = ?")
         for body in bodies {
             let id: UUID = body["id"]
@@ -113,9 +138,7 @@ private struct StorageAllocation {
                     return size
                 }
             }
-            if let size = cache[id] { adjustment[id] = size - (body["byte_size"] as Int64) }
         }
-        return adjustment
     }
 
     func evict(over limit: Int64, ids: inout [UUID]) {
