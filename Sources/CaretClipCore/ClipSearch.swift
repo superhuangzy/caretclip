@@ -45,7 +45,9 @@ public extension ClipStore {
 
     /// Immediate, bounded fallback for a cold store. Use search for automatic refreshes.
     func searchPrefix(_ query: String, filter: ClipFilter = .all, limit: Int = 100) throws -> ClipSearchResults {
-        try searchPrefix(query, filter: filter, limit: limit, serial: false)
+        let interval = ClipInterval.search.begin()
+        defer { interval.end() }
+        return try searchPrefix(query, filter: filter, limit: limit, serial: false)
     }
 
     package func searchPrefix(_ query: String, filter: ClipFilter, limit: Int, serial: Bool) throws -> ClipSearchResults {
@@ -58,6 +60,8 @@ public extension ClipStore {
     nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100) -> AsyncThrowingStream<ClipSearchResults, Error> {
         AsyncThrowingStream { continuation in
             let producer = Task {
+                let interval = ClipInterval.search.begin()
+                defer { interval.end() }
                 do {
                     try await publish(query, filter: filter, limit: limit, to: continuation)
                     continuation.finish()
@@ -73,7 +77,7 @@ public extension ClipStore {
                          to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
         if searchArena == nil {
-            try continuation.yield(searchPrefix(input, filter: filter, limit: limit))
+            try continuation.yield(searchPrefix(input, filter: filter, limit: limit, serial: false))
             try await warmSearch()
         }
         let query = SearchQuery(input)
