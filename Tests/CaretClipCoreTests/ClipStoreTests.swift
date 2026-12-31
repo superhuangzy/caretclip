@@ -331,13 +331,14 @@ final class ClipStoreTests {
         try await store.setPinned(true, for: one.id)
         try await store.setPinned(true, for: picture.id)
         let shared = try await store.storageUsage()
-        #expect(try shared.historyBytes == sqliteBytes())
-        #expect(shared.pinnedBytes == picture.totalPayloadBytes)
+        #expect(try shared.historyBytes + shared.pinnedBytes == sqliteBytes() + picture.totalPayloadBytes)
+        #expect(shared.pinnedBytes > picture.totalPayloadBytes)
+        #expect(shared.historyBytes > 0)
         try await store.setPinned(true, for: two.id)
         try await store.clearThumbnails()
         let pinned = try await store.storageUsage()
-        #expect(try pinned.historyBytes == sqliteBytes())
-        #expect(pinned.pinnedBytes == picture.totalPayloadBytes + 65537)
+        #expect(pinned.historyBytes == 0)
+        #expect(try pinned.pinnedBytes == sqliteBytes() + picture.totalPayloadBytes + 65537)
         #expect(pinned.thumbnailBytes == 0)
     }
 
@@ -362,6 +363,60 @@ final class ClipStoreTests {
         #expect(try await store.recent().map(\.id) == [pinned.id, latest.id])
         let next = try await store.save(capture(.plainText("next")))
         #expect(try await store.recent().map(\.id) == [pinned.id, next.id])
+    }
+
+    @Test func pinnedFTSAndFileSnapshotsDoNotConsumeTheOrdinaryBudget() async throws {
+        let store = try open()
+        let first = try await store.save(capture(.plainText("ordinary one")))
+        let second = try await store.save(capture(.plainText("ordinary two")))
+        try await store.close()
+        let reopened = try open()
+        let budget = try await reopened.storageUsage().historyBytes
+        let policy = RetentionPolicy(countLimit: nil, byteLimit: budget)
+        let text = (0 ..< 25000).map { String($0, radix: 36) }.joined(separator: " ")
+        var pinned = capture(.plainText(text))
+        pinned.clip.pinnedAt = clock.now
+        try await reopened.save(pinned)
+        var files = capture(.fileList((0 ..< 1000).map {
+            FileSnapshot(path: "/collection/folder/\($0).txt", displayName: "\($0).txt", isDirectory: false, utTypeIdentifier: "public.text")
+        }))
+        files.clip.pinnedAt = clock.now
+        try await reopened.save(files)
+        #expect(try await reopened.previewRetention(policy).count == 0)
+        try await reopened.close()
+        let final = try open()
+        let usage = try await final.storageUsage()
+        #expect(usage.historyBytes <= budget)
+        #expect(usage.pinnedBytes > pinned.clip.totalPayloadBytes + files.clip.totalPayloadBytes)
+        let preview = try await final.previewRetention(policy)
+        #expect(preview.count == 0)
+        #expect(try await final.applyRetention(confirming: preview))
+        #expect(try await final.recent().filter { $0.pinnedAt == nil }.map(\.id) == [second.id, first.id])
+        try await final.setPinned(false, for: pinned.clip.id)
+        #expect(try await final.load(first.id) == nil)
+    }
+
+    @Test func confirmedBudgetDoesNotPruneAgainDuringMaintenanceOrRelaunch() async throws {
+        let store = try open()
+        for index in 0 ..< 6 {
+            try await store.save(capture(.plainText(String(repeating: "x", count: 12000) + String(index))))
+        }
+        try await store.close()
+        let reopened = try open()
+        let policy = try await RetentionPolicy(byteLimit: reopened.storageUsage().historyBytes - 100)
+        let preview = try await reopened.previewRetention(policy)
+        #expect(preview.count == 1)
+        #expect(try await reopened.applyRetention(confirming: preview))
+        let kept = try await reopened.recent()
+        #expect(kept.count == 5)
+        #expect(try await reopened.previewRetention(policy).count == 0)
+        try await reopened.collectGarbage()
+        try await reopened.collectGarbage()
+        #expect(try await reopened.recent().map(\.id) == kept.map(\.id))
+        try await reopened.close()
+        let relaunched = try open()
+        #expect(try await relaunched.applyRetention(policy) == 0)
+        #expect(try await relaunched.recent().map(\.id) == kept.map(\.id))
     }
 
     @Test func budgetEvictsOldestExternalBeforeInlineAndNeverTheLatestOrPinned() async throws {
@@ -535,7 +590,8 @@ final class ClipStoreTests {
         try await store.save(capture(.richText(plainText: text, rtf: Data([1]), html: nil)))
         let latest = try await store.save(capture(.plainText("newest")))
         let usage = try await store.storageUsage()
-        let policy = RetentionPolicy(countLimit: 2, byteLimit: usage.historyBytes - 60000)
+        // The two long bodies each own an FTS index share, but only the second eviction frees the shared original.
+        let policy = RetentionPolicy(countLimit: 2, byteLimit: usage.historyBytes / 2)
         #expect(try await store.estimateEvictions(for: policy) == 2)
         #expect(try await store.applyRetention(policy) == 2)
         #expect(try await store.recent().map(\.id) == [latest.id])

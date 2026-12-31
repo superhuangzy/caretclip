@@ -10,7 +10,85 @@ public struct StorageUsage: Sendable, Equatable {
 public struct RetentionPreview: Sendable {
     public let policy: RetentionPolicy
     fileprivate let ids: [UUID]
+    fileprivate let overBudget: Bool
     public var count: Int { ids.count }
+}
+
+private struct StorageAllocation {
+    let history: Int64
+    let pinned: Int64
+    let ordinaryBlobs: Int64
+    private let candidates: [(id: UUID, bytes: Int64)]
+
+    init(_ db: Database, sqliteBytes: Int64) throws {
+        // Attribute each exclusive CAS file once, to its newest reference. Mixed ownership is outside both quotas.
+        let rows = try Row.fetchCursor(db, sql: """
+        WITH ranked AS (
+            SELECT p.clip_id, p.byte_size,
+                   row_number() OVER (PARTITION BY p.blob_rel_path ORDER BY c.last_activity_at DESC, c.row_id DESC) AS position,
+                   min(c.pinned_at IS NULL) OVER blob = max(c.pinned_at IS NULL) OVER blob AS exclusive
+            FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
+            WHERE p.blob_rel_path IS NOT NULL
+            WINDOW blob AS (PARTITION BY p.blob_rel_path)
+        ), blobs AS (
+            SELECT clip_id, sum(CASE WHEN position = 1 AND exclusive THEN byte_size ELSE 0 END) AS bytes
+            FROM ranked GROUP BY clip_id
+        ), weights AS (
+            SELECT c.id, c.pinned_at, c.last_activity_at, c.row_id, b.bytes,
+                length(c.id) + length(c.content_fingerprint) +
+                length(CAST(c.preview_title || c.plain_text_prefix || c.pinyin_full || c.pinyin_initials ||
+                            coalesce(c.source_bundle_id, '') || coalesce(c.source_display_name, '') AS BLOB)) +
+                coalesce((SELECT sum(coalesce(length(p.inline_data), 0) +
+                    CASE WHEN p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList') THEN p.byte_size ELSE 0 END)
+                    FROM clip_payloads p WHERE p.clip_id = c.id), 0) +
+                coalesce((SELECT sum(length(CAST(path || display_name || ut_type_identifier AS BLOB)))
+                    FROM clip_file_snapshots WHERE clip_id = c.id), 0) AS weight
+            FROM clips c LEFT JOIN blobs b ON c.id = b.clip_id
+        )
+        SELECT id, pinned_at IS NOT NULL AS pinned, bytes, weight, sum(weight) OVER () AS total
+        FROM weights ORDER BY last_activity_at, row_id
+        """)
+        var pinnedDatabase: Int64 = 0
+        var pinnedBlobs: Int64 = 0
+        var historyBlobs: Int64 = 0
+        var ordinary: [(id: UUID, bytes: Int64, external: Bool)] = []
+        var cumulativeWeight: Int64 = 0
+        var allocated: Int64 = 0
+        while let row = try rows.next() {
+            // SQLite pages, compressed FTS segments and WAL frames are shared. Apportion their measured total by logical bytes.
+            cumulativeWeight += row["weight"] as Int64
+            let total: Int64 = row["total"]
+            let throughRow = Int64(Double(sqliteBytes) * Double(cumulativeWeight) / Double(total))
+            let share = throughRow - allocated
+            allocated = throughRow
+            let external: Int64? = row["bytes"]
+            if row["pinned"] as Bool {
+                pinnedDatabase += share
+                pinnedBlobs += external ?? 0
+            } else {
+                historyBlobs += external ?? 0
+                ordinary.append((row["id"], share + (external ?? 0), external != nil))
+            }
+        }
+        history = sqliteBytes - pinnedDatabase + historyBlobs
+        pinned = pinnedDatabase + pinnedBlobs
+        ordinaryBlobs = historyBlobs
+        let eligible = ordinary.dropLast()
+        candidates = (eligible.filter(\.external) + eligible.filter { !$0.external }).map { ($0.id, $0.bytes) }
+    }
+
+    func evict(over limit: Int64, ids: inout [UUID]) {
+        let required = Set(ids)
+        var deficit = history - limit
+        for clip in candidates where required.contains(clip.id) {
+            deficit -= clip.bytes
+        }
+        for clip in candidates where !required.contains(clip.id) {
+            guard deficit > 0 else { break }
+            ids.append(clip.id)
+            deficit -= clip.bytes
+        }
+    }
 }
 
 public extension ClipStore {
@@ -19,13 +97,19 @@ public extension ClipStore {
     }
 
     func previewRetention(_ policy: RetentionPolicy) throws -> RetentionPreview {
-        try RetentionPreview(policy: policy, ids: candidates(for: policy))
+        var ids = try candidates(for: policy)
+        if let limit = policy.byteLimit, let allocation = try overBudget(max(0, limit)) {
+            allocation.evict(over: max(0, limit), ids: &ids)
+            return RetentionPreview(policy: policy, ids: ids, overBudget: true)
+        }
+        return RetentionPreview(policy: policy, ids: ids, overBudget: false)
     }
 
     /// A paste or pin can change which clips will be pruned without changing the count.
     func applyRetention(confirming preview: RetentionPreview) throws -> Bool {
-        guard try candidates(for: preview.policy) == preview.ids else { return false }
-        try apply(preview)
+        let current = try previewRetention(preview.policy)
+        guard current.ids == preview.ids else { return false }
+        try apply(current)
         return true
     }
 
@@ -37,7 +121,16 @@ public extension ClipStore {
     }
 
     private func apply(_ preview: RetentionPreview) throws {
-        if !preview.ids.isEmpty { try erase(preview.ids, automatic: true) }
+        if !preview.ids.isEmpty {
+            try erase(preview.ids, automatic: true)
+            if preview.overBudget {
+                // Settle freed pages and the deletion WAL before the next quota check.
+                try database.barrierWriteWithoutTransaction { db in
+                    try db.execute(sql: "PRAGMA incremental_vacuum(500)")
+                    _ = try db.checkpoint(.truncate)
+                }
+            }
+        }
         retentionPolicy = preview.policy
     }
 
@@ -50,8 +143,7 @@ public extension ClipStore {
         let count = ordinaryCount ?? 0
         guard count > 1 else { return [] }
         let excess = count - max(1, policy.countLimit ?? count)
-        let deficit = try budgetDeficit(policy.byteLimit)
-        guard excess > 0 || policy.retentionDays != nil || deficit > 0 else { return [] }
+        guard excess > 0 || policy.retentionDays != nil else { return [] }
         return try database.read { db in
             var ids: [UUID] = []
             if let days = policy.retentionDays {
@@ -68,53 +160,22 @@ public extension ClipStore {
                 ORDER BY last_activity_at, row_id LIMIT ?
                 """, arguments: [excess])
             }
-            if deficit > 0 {
-                try evictForBudget(db, deficit: deficit, ids: &ids)
-            }
             return ids
         }
     }
 
-    private func budgetDeficit(_ limit: Int64?) throws -> Int64 {
-        guard let limit else { return 0 }
-        let available = try max(0, limit) - sqliteBytes()
-        if let payloadUpperBound, payloadUpperBound <= available { return 0 }
-        let actual = try database.read(payloadUsage).history
-        payloadUpperBound = actual
-        return actual - available
-    }
-
-    private func evictForBudget(_ db: Database, deficit: Int64, ids: inout [UUID]) throws {
-        // A shared blob is reclaimed by its newest reference, or never if a pin owns it.
-        let rows = try Row.fetchAll(db, sql: """
-        WITH ranked AS (
-            SELECT p.clip_id, p.byte_size,
-                   row_number() OVER (PARTITION BY p.blob_rel_path
-                                      ORDER BY c.pinned_at DESC, c.last_activity_at DESC, c.row_id DESC) AS position
-            FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
-            WHERE p.blob_rel_path IS NOT NULL
-        ), blobs AS (
-            SELECT clip_id, sum(CASE WHEN position > 1 THEN byte_size ELSE 0 END) AS shared
-            FROM ranked GROUP BY clip_id
-        )
-        SELECT c.id, c.total_payload_bytes - coalesce(b.shared, 0) AS reclaimed
-        FROM clips c LEFT JOIN blobs b ON c.id = b.clip_id
-        WHERE c.pinned_at IS NULL AND c.row_id <> (
-            SELECT row_id FROM clips INDEXED BY clips_activity WHERE pinned_at IS NULL
-            ORDER BY last_activity_at DESC, row_id DESC LIMIT 1
-        )
-        ORDER BY (b.clip_id IS NOT NULL) DESC, c.last_activity_at, c.row_id
-        """)
-        let required = Set(ids)
-        var remaining = deficit
-        for row in rows where required.contains(row["id"]) {
-            remaining -= row["reclaimed"] as Int64
+    private func overBudget(_ limit: Int64) throws -> StorageAllocation? {
+        guard (ordinaryCount ?? 0) > 1 else { return nil }
+        let sqlite = try sqliteBytes()
+        if payloadUpperBound == nil {
+            payloadUpperBound = try database.read { db in
+                try Int64.fetchOne(db, sql: "SELECT sum(byte_size) FROM clip_payloads WHERE blob_rel_path IS NOT NULL") ?? 0
+            }
         }
-        for row in rows where !required.contains(row["id"]) {
-            guard remaining > 0 else { break }
-            ids.append(row["id"])
-            remaining -= row["reclaimed"] as Int64
-        }
+        if let payloadUpperBound, payloadUpperBound <= limit - sqlite { return nil }
+        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite) }
+        payloadUpperBound = allocation.ordinaryBlobs
+        return allocation.history > limit ? allocation : nil
     }
 
     internal func sqliteBytes() throws -> Int64 {
@@ -125,30 +186,12 @@ public extension ClipStore {
         }
     }
 
-    internal func payloadUsage(_ db: Database) throws -> (history: Int64, pinned: Int64) {
-        let row = try Row.fetchOne(db, sql: """
-        SELECT sum(bytes) FILTER (WHERE pinned = 0) AS history,
-               sum(bytes) FILTER (WHERE ordinary = 0) AS pinned
-        FROM (
-            SELECT max(p.byte_size) AS bytes, max(c.pinned_at IS NOT NULL) AS pinned,
-                   max(c.pinned_at IS NULL) AS ordinary
-            FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
-            WHERE p.blob_rel_path IS NOT NULL
-            GROUP BY p.blob_rel_path
-        )
-        """)
-        let pinnedInline = try Int64.fetchOne(db, sql: """
-        SELECT sum(p.byte_size) FROM clips c JOIN clip_payloads p ON p.clip_id = c.id
-        WHERE c.pinned_at IS NOT NULL AND p.blob_rel_path IS NULL
-        """) ?? 0
-        return ((row?["history"] ?? 0) - pinnedInline, (row?["pinned"] ?? 0) + pinnedInline)
-    }
-
     func storageUsage() throws -> StorageUsage {
-        let payloads = try database.read(payloadUsage)
+        let sqlite = try sqliteBytes()
+        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite) }
         let thumbBytes = try thumbnailFiles().reduce(Int64(0)) { total, file in
             try total + Int64(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
-        return try StorageUsage(historyBytes: sqliteBytes() + payloads.history, pinnedBytes: payloads.pinned, thumbnailBytes: thumbBytes)
+        return StorageUsage(historyBytes: allocation.history, pinnedBytes: allocation.pinned, thumbnailBytes: thumbBytes)
     }
 }
