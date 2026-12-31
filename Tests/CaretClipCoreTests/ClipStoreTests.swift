@@ -396,6 +396,66 @@ final class ClipStoreTests {
         #expect(try await final.load(first.id) == nil)
     }
 
+    @Test func pinnedHighEntropyTextDoesNotChargeItsLargerIndexToCompressibleHistory() async throws {
+        let store = try open()
+        for text in ["y", "z"] {
+            try await store.save(capture(.plainText(String(repeating: text, count: 128 * 1024))))
+        }
+        try await store.close()
+        let opened = try open()
+        let budget = try await opened.storageUsage().historyBytes + 65536
+        var seed: UInt64 = 97
+        let bytes = (0 ..< 256 * 1024).map { _ -> UInt8 in
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1
+            return UInt8(seed >> 58) + 32
+        }
+        let pin = try await opened.save(capture(.plainText(String(decoding: bytes, as: UTF8.self))))
+        try await opened.setPinned(true, for: pin.id)
+        try await opened.close()
+        let current = try open()
+        let policy = RetentionPolicy(byteLimit: budget)
+        #expect(try await current.storageUsage().historyBytes <= budget)
+        let preview = try await current.previewRetention(policy)
+        #expect(preview.count == 0)
+        #expect(try await current.applyRetention(confirming: preview))
+        try await current.collectGarbage()
+        #expect(try await current.recent().count == 3)
+    }
+
+    @Test(arguments: [12000, 4 * 1024 * 1024])
+    func pruningTheLastIndexedBodyReclaimsItsSegmentsBeforeRemeasuringQuota(length: Int) async throws {
+        let store = try open()
+        try await store.save(capture(.plainText(String(repeating: "x", count: length))))
+        for text in ["y", "z"] { try await store.save(capture(.plainText(text))) }
+        try await store.close()
+        let opened = try open()
+        let budget = try await opened.storageUsage().historyBytes + 8192
+        let policy = length == 12000 ? RetentionPolicy(countLimit: 2, byteLimit: budget) : RetentionPolicy(byteLimit: 1_048_576)
+        let preview = try await opened.previewRetention(policy)
+        #expect(preview.count == 1)
+        #expect(try await opened.applyRetention(confirming: preview))
+        #expect(try await opened.previewRetention(policy).count == 0)
+        try await opened.collectGarbage()
+        try await opened.collectGarbage()
+        #expect(try await opened.recent().map(\.previewTitle) == ["z", "y"])
+        try await opened.database.write { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+        }
+    }
+
+    @Test func pruningOneMergedFTSBodyKeepsTheRemainingIndexValid() async throws {
+        let store = try open()
+        try await store.save(capture(.plainText(String(repeating: "x", count: 256 * 1024))))
+        let kept = try await store.save(capture(.plainText(String(repeating: "y", count: 64000))))
+        let other = try await store.save(capture(.plainText("short")))
+        try await store.delete(other.id)
+        try await store.applyRetention(RetentionPolicy(countLimit: 1))
+        try await store.database.write { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+        }
+        #expect(try await store.recent() == [kept])
+    }
+
     @Test func confirmedBudgetDoesNotPruneAgainDuringMaintenanceOrRelaunch() async throws {
         let store = try open()
         for index in 0 ..< 6 {

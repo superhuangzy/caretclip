@@ -15,6 +15,7 @@ public actor ClipStore {
     var ordinaryCount: Int?
     // Over-counting shared components here avoids a GROUP BY on the capture hot path.
     var payloadUpperBound: Int64?
+    var indexWeights: [UUID: Int64] = [:]
     let thumbnails = NSCache<NSString, NSData>()
     var thumbnailGeneration = 0
     var casFault: (@Sendable (CASStage) throws -> Void)?

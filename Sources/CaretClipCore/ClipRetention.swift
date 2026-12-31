@@ -10,7 +10,6 @@ public struct StorageUsage: Sendable, Equatable {
 public struct RetentionPreview: Sendable {
     public let policy: RetentionPolicy
     fileprivate let ids: [UUID]
-    fileprivate let overBudget: Bool
     public var count: Int { ids.count }
 }
 
@@ -20,7 +19,9 @@ private struct StorageAllocation {
     let ordinaryBlobs: Int64
     private let candidates: [(id: UUID, bytes: Int64)]
 
-    init(_ db: Database, sqliteBytes: Int64) throws {
+    init(_ db: Database, sqliteBytes: Int64, indexWeights: inout [UUID: Int64]) throws {
+        let adjustment = try Self.indexAdjustments(db, cache: &indexWeights)
+        let totalAdjustment = adjustment.values.reduce(0, +)
         // Attribute each exclusive CAS file once, to its newest reference. Mixed ownership is outside both quotas.
         let rows = try Row.fetchCursor(db, sql: """
         WITH ranked AS (
@@ -56,8 +57,9 @@ private struct StorageAllocation {
         var allocated: Int64 = 0
         while let row = try rows.next() {
             // SQLite pages, compressed FTS segments and WAL frames are shared. Apportion their measured total by logical bytes.
-            cumulativeWeight += row["weight"] as Int64
-            let total: Int64 = row["total"]
+            let id: UUID = row["id"]
+            cumulativeWeight += (row["weight"] as Int64) + (adjustment[id] ?? 0)
+            let total = (row["total"] as Int64) + totalAdjustment
             let throughRow = Int64(Double(sqliteBytes) * Double(cumulativeWeight) / Double(total))
             let share = throughRow - allocated
             allocated = throughRow
@@ -67,7 +69,7 @@ private struct StorageAllocation {
                 pinnedBlobs += external ?? 0
             } else {
                 historyBlobs += external ?? 0
-                ordinary.append((row["id"], share + (external ?? 0), external != nil))
+                ordinary.append((id, share + (external ?? 0), external != nil))
             }
         }
         history = sqliteBytes - pinnedDatabase + historyBlobs
@@ -75,6 +77,45 @@ private struct StorageAllocation {
         ordinaryBlobs = historyBlobs
         let eligible = ordinary.dropLast()
         candidates = (eligible.filter(\.external) + eligible.filter { !$0.external }).map { ($0.id, $0.bytes) }
+    }
+
+    /// Equal-size texts can produce very different trigram indexes. Only mixed ownership needs this measurement.
+    private static func indexAdjustments(_ db: Database, cache: inout [UUID: Int64]) throws -> [UUID: Int64] {
+        let bodies = try Row.fetchAll(db, sql: """
+        SELECT c.id, c.row_id, c.pinned_at IS NOT NULL AS pinned, p.byte_size
+        FROM clips c JOIN clip_payloads p ON p.clip_id = c.id
+        WHERE p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList')
+        """)
+        guard bodies.contains(where: { $0["pinned"] as Bool }),
+              bodies.contains(where: { !($0["pinned"] as Bool) }) else { return [:] }
+        var scratch: DatabaseQueue?
+        var adjustment: [UUID: Int64] = [:]
+        let projection = try db.cachedStatement(sql: "SELECT CAST(body AS BLOB) FROM clip_search WHERE row_id = ?")
+        for body in bodies {
+            let id: UUID = body["id"]
+            let rowID: Int64 = body["row_id"]
+            if cache[id] == nil {
+                guard let bytes = try Data.fetchOne(projection, arguments: [rowID]), !bytes.isEmpty else { continue }
+                if scratch == nil {
+                    scratch = try DatabaseQueue()
+                    try scratch?.writeWithoutTransaction { db in
+                        try db.execute(sql: """
+                        PRAGMA temp_store = MEMORY;
+                        PRAGMA secure_delete = ON;
+                        CREATE VIRTUAL TABLE sample USING fts5(body, content='', tokenize='trigram');
+                        """)
+                    }
+                }
+                cache[id] = try scratch?.writeWithoutTransaction { db in
+                    try db.execute(sql: "INSERT INTO sample(rowid, body) VALUES (?, CAST(? AS TEXT))", arguments: [rowID, bytes])
+                    let size = try Int64.fetchOne(db, sql: "SELECT sum(length(block)) FROM sample_data")
+                    try db.execute(sql: "INSERT INTO sample(sample) VALUES ('delete-all')")
+                    return size
+                }
+            }
+            if let size = cache[id] { adjustment[id] = size - (body["byte_size"] as Int64) }
+        }
+        return adjustment
     }
 
     func evict(over limit: Int64, ids: inout [UUID]) {
@@ -98,11 +139,15 @@ public extension ClipStore {
 
     func previewRetention(_ policy: RetentionPolicy) throws -> RetentionPreview {
         var ids = try candidates(for: policy)
-        if let limit = policy.byteLimit, let allocation = try overBudget(max(0, limit)) {
-            allocation.evict(over: max(0, limit), ids: &ids)
-            return RetentionPreview(policy: policy, ids: ids, overBudget: true)
+        if let limit = policy.byteLimit, (ordinaryCount ?? 0) > 1 {
+            let sqlite = try sqliteBytes()
+            if try sqlite > availableSQLiteBytes(limit) {
+                let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite, indexWeights: &indexWeights) }
+                payloadUpperBound = allocation.ordinaryBlobs
+                allocation.evict(over: max(0, limit), ids: &ids)
+            }
         }
-        return RetentionPreview(policy: policy, ids: ids, overBudget: false)
+        return RetentionPreview(policy: policy, ids: ids)
     }
 
     /// A paste or pin can change which clips will be pruned without changing the count.
@@ -123,12 +168,10 @@ public extension ClipStore {
     private func apply(_ preview: RetentionPreview) throws {
         if !preview.ids.isEmpty {
             try erase(preview.ids, automatic: true)
-            if preview.overBudget {
-                // Settle freed pages and the deletion WAL before the next quota check.
-                try database.barrierWriteWithoutTransaction { db in
-                    try db.execute(sql: "PRAGMA incremental_vacuum(500)")
-                    _ = try db.checkpoint(.truncate)
-                }
+            if let limit = preview.policy.byteLimit {
+                // Count- and age-based deletions can also push the WAL over a tight budget.
+                let available = try availableSQLiteBytes(limit)
+                if try sqliteBytes() > available { try reclaimPages(under: available) }
             }
         }
         retentionPolicy = preview.policy
@@ -164,18 +207,13 @@ public extension ClipStore {
         }
     }
 
-    private func overBudget(_ limit: Int64) throws -> StorageAllocation? {
-        guard (ordinaryCount ?? 0) > 1 else { return nil }
-        let sqlite = try sqliteBytes()
+    private func availableSQLiteBytes(_ limit: Int64) throws -> Int64 {
         if payloadUpperBound == nil {
             payloadUpperBound = try database.read { db in
                 try Int64.fetchOne(db, sql: "SELECT sum(byte_size) FROM clip_payloads WHERE blob_rel_path IS NOT NULL") ?? 0
             }
         }
-        if let payloadUpperBound, payloadUpperBound <= limit - sqlite { return nil }
-        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite) }
-        payloadUpperBound = allocation.ordinaryBlobs
-        return allocation.history > limit ? allocation : nil
+        return max(0, limit) - (payloadUpperBound ?? 0)
     }
 
     internal func sqliteBytes() throws -> Int64 {
@@ -188,7 +226,7 @@ public extension ClipStore {
 
     func storageUsage() throws -> StorageUsage {
         let sqlite = try sqliteBytes()
-        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite) }
+        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite, indexWeights: &indexWeights) }
         let thumbBytes = try thumbnailFiles().reduce(Int64(0)) { total, file in
             try total + Int64(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }

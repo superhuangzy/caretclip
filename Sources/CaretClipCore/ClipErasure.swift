@@ -69,15 +69,24 @@ public extension ClipStore {
     }
 
     func collectGarbage() throws {
+        try reclaimPages()
         try applyRetention(retentionPolicy)
-        var cleanup = ErasureCleanup()
-        cleanup.attempt { try sweep(until: clock.now.addingTimeInterval(-600)) }
-        cleanup.attempt {
-            try database.writeWithoutTransaction { db in
+        try sweep(until: clock.now.addingTimeInterval(-600))
+    }
+
+    internal func reclaimPages(under available: Int64? = nil) throws {
+        try database.barrierWriteWithoutTransaction { db in
+            var free = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+            guard free > 0 || available != nil else { return }
+            repeat {
                 try db.execute(sql: "PRAGMA incremental_vacuum(500)")
-            }
+                _ = try db.checkpoint(.truncate)
+                guard let available, try sqliteBytes() > available else { break }
+                let remaining = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
+                guard remaining > 0, remaining < free else { break }
+                free = remaining
+            } while true
         }
-        if let failure = cleanup.failure { throw failure }
     }
 
     private func sweep(until cutoff: Date) throws {
@@ -128,16 +137,20 @@ public extension ClipStore {
                     """)
                     return .commit
                 }
-                let blobs = try db.cachedStatement(sql: """
-                SELECT blob_rel_path, role FROM clip_payloads WHERE clip_id = ? AND blob_rel_path IS NOT NULL
+                let parts = try db.cachedStatement(sql: """
+                SELECT p.blob_rel_path, p.role FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
+                WHERE p.clip_id = ? AND (p.blob_rel_path IS NOT NULL OR (p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList')))
                 """)
                 let delete = try db.cachedStatement(sql: "DELETE FROM clips WHERE id = ?")
                 var rebuild = false
+                var removedIndexedBody = false
                 for id in ids {
-                    for part in try Row.fetchAll(blobs, arguments: [id]) {
-                        let path: String = part[0]
+                    for part in try Row.fetchAll(parts, arguments: [id]) {
+                        let indexed = part[1] as String == "plainText"
+                        if indexed { removedIndexedBody = true }
+                        guard let path: String = part[0] else { continue }
                         paths.insert(path)
-                        guard part[1] as String == "plainText" else { continue }
+                        guard indexed else { continue }
                         let url = try StoredComponent.url(path, in: directory)
                         if !FileManager.default.fileExists(atPath: url.path) {
                             // FTS5 needs the original tokens to unindex a row. Rebuild once from the surviving rows.
@@ -147,12 +160,7 @@ public extension ClipStore {
                     }
                     try delete.execute(arguments: [id])
                 }
-                if rebuild {
-                    try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')")
-                } else if try Int.fetchOne(db, sql: "SELECT 1 FROM clips LIMIT 1") == nil {
-                    // SQLite 3.43 secure-delete can leave a corrupt empty FTS segment after the final deletion.
-                    try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('delete-all')")
-                }
+                if removedIndexedBody { try Self.repairIndex(db, rebuild: rebuild) }
                 let referenced = try db.cachedStatement(sql: "SELECT 1 FROM clip_payloads WHERE blob_rel_path = ? LIMIT 1")
                 paths = try paths.filter { try Int.fetchOne(referenced, arguments: [$0]) == nil }
                 if automatic {
@@ -170,6 +178,7 @@ public extension ClipStore {
             }
             searchRevision &+= 1
             searchArena?.erase(ids)
+            for id in ids { indexWeights[id] = nil }
             if automatic {
                 ordinaryCount? -= ids.count
                 if !paths.isEmpty { payloadUpperBound = nil }
@@ -189,6 +198,23 @@ public extension ClipStore {
             if scope == .all { cleanup.attempt { try clearThumbnails() } }
         }
         if let failure = cleanup.failure { throw failure }
+    }
+
+    private static func repairIndex(_ db: Database, rebuild: Bool) throws {
+        // SQLite 3.43 secure-delete can leave malformed FTS segments, even when other documents survive.
+        if try Int.fetchOne(db, sql: "SELECT 1 FROM clip_search LIMIT 1") == nil {
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('delete-all')")
+            return
+        }
+        if !rebuild {
+            do {
+                try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 0)")
+                return
+            } catch let error as DatabaseError where error.resultCode == .SQLITE_CORRUPT {
+                // Rebuild from the surviving external content in this transaction.
+            }
+        }
+        try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')")
     }
 
     private func removeBlob(_ blob: URL) throws {
