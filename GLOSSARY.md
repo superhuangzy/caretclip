@@ -63,3 +63,13 @@ _Avoid_: Action, Mode, PasteMode, OutputMode
 **Accessibility Access**:
 系统授予本应用的辅助功能与事件投递能力状态，仅决定 **Quick Panel** 的文本光标定位与自动粘贴是否可用，与 **Capture State** 相互独立。
 _Avoid_: PermissionFlag, AutomationPermission, CaptureAccess
+
+## 检索与生命周期
+
+**Clip Filter**:
+**Quick Panel** 中与关键词检索正交组合的候选收窄条件，按面向用户的归并内容类别（全部、文本、图片、文件）或 **Pinned Clip** 状态筛选 **Clip**，面板关闭时自动复位。
+_Avoid_: CategoryTab, KindTab, SearchFilter, Scope
+
+**Retention Policy**:
+定义普通未置顶 **Clip** 自动淘汰边界的规则组合，由条数上限、保留期限与存储空间预算构成，**Pinned Clip** 严格免疫。
+_Avoid_: CleanupRule, ExpiryConfig, HistoryLimit, GCConfig
