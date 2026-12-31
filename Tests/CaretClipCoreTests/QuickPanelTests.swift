@@ -1,0 +1,427 @@
+import CaretClipCore
+import Foundation
+import ImageIO
+import Testing
+
+@MainActor
+struct QuickPanelTests {
+    let scheduler = FakeEnvironment()
+    let panel: QuickPanelState
+    let results: ClipSearchResults
+    let pin: UUID
+    let ordinary: [UUID]
+    let store: ClipStore
+    let fixture = ClipStoreTests()
+
+    init() async throws {
+        panel = QuickPanelState(clock: fixture.clock, scheduler: scheduler)
+        store = try fixture.open()
+        pin = try await store.save(fixture.capture(.plainText("match pin"))).id
+        try await store.setPinned(true, for: pin)
+        var ids: [UUID] = []
+        for index in 1 ... 10 {
+            try await ids.append(store.save(fixture.capture(.plainText("match \(index)"))).id)
+        }
+        ordinary = ids.reversed()
+        results = try await store.searchPrefix("")
+    }
+
+    @Test func openingUsesOrdinaryHistoryAndKeepsPinnedSlotsEmpty() async throws {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.isVisible)
+        #expect(panel.selectedID == ordinary.first)
+        #expect(panel.hits.first?.id == pin)
+        #expect(panel.slots == Array(ordinary.prefix(9)))
+        panel.filter = .pinned
+        try await panel.apply(store.searchPrefix("", filter: .pinned), query: "", filter: .pinned)
+        #expect(panel.selectedID == pin)
+        #expect(panel.slots.isEmpty)
+        panel.close()
+        #expect(!panel.isVisible)
+        #expect(panel.filter == .all)
+        #expect(panel.selectedID == nil)
+        #expect(panel.hits.isEmpty)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func searchRanksAcrossSectionsAndRejectsStalePages() async throws {
+        panel.open()
+        panel.query = "match"
+        let matches = try await store.searchPrefix("match")
+        panel.apply(matches, query: "match", filter: .all)
+        #expect(panel.isSearching)
+        #expect(panel.selectedID == matches.hits.first?.id)
+        #expect(panel.slots == Array(matches.hits.prefix(9).map(\.id)))
+        #expect(panel.slots.contains(pin))
+        #expect(panel.counts[.text] == 11)
+        panel.filter = .images
+        panel.apply(matches, query: "match", filter: .all)
+        #expect(panel.hits.isEmpty)
+        panel.filter = .all
+        panel.query = " "
+        panel.apply(matches, query: "match", filter: .all)
+        #expect(panel.selectedID == nil)
+        panel.apply(results, query: " ", filter: .all)
+        #expect(!panel.isSearching)
+        #expect(panel.selectedID == ordinary.first)
+        panel.close()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.query == "")
+        #expect(panel.hits.isEmpty)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func keyboardNavigationLocksStationaryHoverAndKeepsSelectionAcrossRefresh() {
+        let pointer = CGPoint(x: -80, y: 60)
+        panel.open(pointer: pointer)
+        panel.apply(results, query: "", filter: .all)
+        panel.hover(pin, at: pointer)
+        #expect(panel.selectedID == ordinary[0])
+        #expect(panel.handle(.up, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.down, characterPickerVisible: true) == .passThrough)
+        #expect(panel.selectedID == ordinary[0])
+        #expect(panel.handle(.up) == .handled)
+        #expect(panel.selectedID == pin)
+        panel.handle(.controlP)
+        #expect(panel.selectedID == ordinary.last)
+        panel.handle(.controlN)
+        #expect(panel.selectedID == pin)
+        panel.handle(.down)
+        panel.hover(pin, at: pointer)
+        #expect(panel.selectedID == ordinary[0])
+        let moved = CGPoint(x: -60, y: 60)
+        panel.hover(ordinary[4], at: moved)
+        #expect(panel.selectedID == ordinary[4])
+        panel.handle(.up, pointer: moved)
+        panel.hover(pin, at: moved)
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.selectedID == ordinary[3])
+        panel.hover(pin, at: pointer)
+        #expect(panel.selectedID == pin)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func imeAndCharacterPickerOwnEscapeAndTabBeforeSearchAndPanelDismissal() {
+        panel.open()
+        panel.query = "needle"
+        #expect(panel.handle(.tab, hasMarkedText: true) == .passThrough)
+        #expect(panel.filter == .all)
+        panel.handle(.backTab)
+        #expect(panel.filter == .pinned)
+        for expected in [ClipFilter.all, .text, .images, .files, .pinned] {
+            panel.handle(.tab)
+            #expect(panel.filter == expected)
+        }
+        #expect(panel.handle(.escape, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.escape, characterPickerVisible: true) == .passThrough)
+        #expect(panel.query == "needle")
+        #expect(panel.handle(.escape) == .handled)
+        #expect(panel.query.isEmpty)
+        #expect(panel.filter == .pinned)
+        #expect(panel.handle(.escape) == .dismiss)
+        #expect(!panel.isVisible)
+        #expect(panel.handle(.escape) == .passThrough)
+        panel.open()
+        #expect(panel.handle(.settings) == .openSettings)
+        #expect(!panel.isVisible)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func physicalSlotsClickAndCopyRespectCurrentResultsAndEditorSelection() {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.enter, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.commandEnter) == .passThrough)
+        #expect(panel.handle(.enter) == .paste(ordinary[0], .original))
+        #expect(panel.handle(.shiftEnter) == .paste(ordinary[0], .plainText))
+        #expect(panel.handle(.click(pin)) == .paste(pin, .original))
+        #expect(panel.handle(.copy(hasSelection: true)) == .passThrough)
+        #expect(panel.handle(.copy(hasSelection: false)) == .paste(pin, .copyOnly))
+        #expect(panel.handle(.slot(0, plainText: false)) == .handled)
+        #expect(panel.handle(.slot(10, plainText: true)) == .handled)
+        for number in 1 ... 9 {
+            #expect(panel.handle(.slot(number, plainText: false)) == .paste(ordinary[number - 1], .original))
+            #expect(panel.handle(.slot(number, plainText: true)) == .paste(ordinary[number - 1], .plainText))
+        }
+        panel.close()
+        var preferences = AppPreferences()
+        preferences.defaultPaste = .copyOnly
+        panel.open(preferences: preferences)
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.commandEnter) == .paste(ordinary[0], .original, forcePaste: true))
+        #expect(panel.handle(.enter) == .paste(ordinary[0], .original))
+        panel.filter = .files
+        #expect(panel.handle(.enter) == .handled)
+        #expect(panel.handle(.click(pin)) == .handled)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func pinAndDeleteTrackOneClipThroughReorderingAndProtectPinnedClips() async throws {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        let target = ordinary[0]
+        #expect(panel.handle(.delete) == .delete(target))
+        #expect(panel.handle(.togglePin) == .setPinned(target, true))
+        try await store.setPinned(true, for: target)
+        try await panel.apply(store.searchPrefix(""), query: "", filter: .all)
+        #expect(panel.handle(.delete) == .confirmDelete(target))
+        #expect(panel.handle(.togglePin) == .setPinned(target, false))
+        #expect(panel.rowAction(.delete, for: pin) == .confirmDelete(pin))
+        #expect(panel.rowAction(.delete, for: UUID()) == .handled)
+        panel.filter = .files
+        #expect(panel.handle(.delete) == .handled)
+        #expect(panel.handle(.togglePin) == .handled)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func hotKeyNeedsRepeatedPressBeforeReleaseAndCancelsSafely() {
+        #expect(panel.hotKeyDown() == .open)
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.modifiersReleased() == .handled)
+        #expect(panel.isVisible)
+        #expect(panel.hotKeyDown() == .dismiss)
+        #expect(!panel.isVisible)
+        panel.hotKeyDown()
+        panel.apply(results, query: "", filter: .all)
+        for _ in 1 ... 12 { panel.hotKeyDown() }
+        #expect(panel.selectedID == ordinary[1])
+        #expect(panel.modifiersReleased() == .paste(ordinary[1], .original))
+        #expect(panel.modifiersReleased() == .handled)
+        panel.close()
+        for cancelWithEscape in [true, false] {
+            panel.hotKeyDown()
+            panel.apply(results, query: "", filter: .all)
+            panel.hotKeyDown()
+            if cancelWithEscape {
+                #expect(panel.handle(.escape) == .dismiss)
+            } else {
+                panel.close()
+            }
+            #expect(panel.modifiersReleased() == .handled)
+            #expect(!panel.isVisible)
+        }
+        var preferences = AppPreferences()
+        preferences.holdToCycle = false
+        panel.hotKeyDown(preferences: preferences)
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.hotKeyDown() == .dismiss)
+        #expect(panel.modifiersReleased() == .handled)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func spaceShortPressLocksAndEscapeClosesPreviewBeforeSearch() async throws {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.spaceDown, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.spaceDown) == .handled)
+        fixture.clock.now.addTimeInterval(0.259)
+        #expect(panel.handle(.spaceUp) == .handled)
+        #expect(panel.preview.mode == .locked)
+        panel.query = "match"
+        try await panel.apply(store.searchPrefix("match"), query: "match", filter: .all)
+        #expect(panel.handle(.spaceDown) == .passThrough)
+        #expect(panel.handle(.escape, hasMarkedText: true) == .passThrough)
+        #expect(panel.preview.mode == .locked)
+        #expect(panel.handle(.escape) == .handled)
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.query == "match")
+        #expect(panel.handle(.escape) == .handled)
+        #expect(panel.query == "")
+        #expect(panel.handle(.escape) == .dismiss)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func holdingSpacePeeksAtThresholdAndScrollDoesNotChangeSelection() async {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.pageDown) == .passThrough)
+        panel.handle(.spaceDown)
+        #expect(scheduler.delay == 0.260)
+        fixture.clock.now.addTimeInterval(0.259)
+        panel.handle(.spaceDown)
+        #expect(panel.preview.mode == .hidden)
+        fixture.clock.now.addTimeInterval(0.001)
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .peeking)
+        #expect(panel.handle(.optionUp) == .scrollPreview(up: true))
+        #expect(panel.handle(.pageUp) == .scrollPreview(up: true))
+        #expect(panel.handle(.optionDown) == .scrollPreview(up: false))
+        #expect(panel.handle(.pageDown) == .scrollPreview(up: false))
+        #expect(panel.selectedID == ordinary[0])
+        panel.handle(.spaceUp)
+        #expect(panel.preview.mode == .hidden)
+        panel.handle(.spaceDown)
+        fixture.clock.now.addTimeInterval(0.260)
+        panel.handle(.spaceUp)
+        #expect(panel.preview.mode == .hidden)
+        panel.handle(.spaceDown)
+        let stale = scheduler.timer
+        panel.close()
+        await stale?()
+        #expect(panel.preview.mode == .hidden)
+        #expect(scheduler.timer == nil)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func hoveringWaitsForDwellAndManualDismissalSuppressesUntilSelectionChanges() async {
+        panel.open(pointer: .zero)
+        panel.apply(results, query: "", filter: .all)
+        panel.hover(pin, at: CGPoint(x: 5, y: 4))
+        #expect(scheduler.delay == 0.340)
+        #expect(panel.preview.mode == .hidden)
+        let stale = scheduler.timer
+        panel.leaveRow(pin)
+        await stale?()
+        #expect(panel.preview.mode == .hidden)
+        panel.hover(pin, at: CGPoint(x: 12, y: 4))
+        fixture.clock.now.addTimeInterval(0.340)
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .hover)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        panel.hover(pin, at: CGPoint(x: 14, y: 4))
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .hidden)
+        panel.hover(ordinary[0], at: CGPoint(x: 14, y: 28))
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .hover)
+        panel.preferences.previewTrigger = .spaceOnly
+        #expect(panel.preview.mode == .hidden)
+        panel.hover(pin, at: CGPoint(x: 16, y: 4))
+        #expect(scheduler.timer == nil)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        #expect(panel.preview.mode == .locked)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func pointerAimProtectsBothPreviewSidesOnlyWhileMovingIntoTheTriangle() {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        let first = CGPoint(x: 200, y: 150)
+        for sign in [-1.0, 1.0] {
+            let frame = CGRect(x: sign < 0 ? -200 : 300, y: 0, width: 300, height: 300)
+            panel.hover(ordinary[0], at: first)
+            panel.hover(pin, at: CGPoint(x: 200 + sign * 50, y: 182), previewFrame: frame)
+            #expect(panel.selectedID == ordinary[0])
+            panel.hover(pin, at: CGPoint(x: 200 + sign * 51, y: 250), previewFrame: frame)
+            #expect(panel.selectedID == pin)
+            panel.hover(ordinary[0], at: first)
+            fixture.clock.now.addTimeInterval(0.3)
+            panel.hover(pin, at: CGPoint(x: 200 + sign * 50, y: 182), previewFrame: frame)
+            #expect(panel.selectedID == pin)
+        }
+    }
+}
+
+extension QuickPanelTests {
+    @Test func fullImageIsEvictedSynchronouslyOnSelectionEscapeAndClose() async throws {
+        let captured = try fixture.image(width: 4, height: 4)
+        let clip = try await store.save(captured)
+        let bytes = try #require(captured.payload.components.first?.data)
+        let source = try #require(CGImageSourceCreateWithData(bytes as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        panel.open()
+        try await panel.apply(store.searchPrefix(""), query: "", filter: .all)
+        panel.cacheFullImage(image, for: clip.id)
+        #expect(panel.preview.fullImage == nil)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        panel.cacheFullImage(image, for: clip.id)
+        #expect(panel.preview.fullImage === image)
+        panel.handle(.down)
+        panel.cacheFullImage(image, for: clip.id)
+        #expect(panel.preview.fullImage == nil)
+        panel.handle(.up)
+        panel.cacheFullImage(image, for: clip.id)
+        #expect(panel.preview.fullImage === image)
+        panel.handle(.escape)
+        #expect(panel.preview.fullImage == nil)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        panel.cacheFullImage(image, for: clip.id)
+        panel.close()
+        panel.cacheFullImage(image, for: clip.id)
+        #expect(panel.preview.fullImage == nil)
+        #expect(panel.preview.mode == .hidden)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func cycleReleaseIsDisarmedByEscapeEvenWhenPreviewOrIMEConsumesTheKey() {
+        for composing in [false, true] {
+            panel.hotKeyDown()
+            panel.apply(results, query: "", filter: .all)
+            panel.hotKeyDown()
+            panel.handle(.spaceDown)
+            panel.handle(.spaceUp)
+            panel.handle(.escape, hasMarkedText: composing)
+            #expect(panel.modifiersReleased() == .handled)
+            panel.close()
+        }
+        panel.hotKeyDown()
+        panel.apply(results, query: "", filter: .all)
+        panel.hotKeyDown()
+        #expect(panel.modifiersReleased(characterPickerVisible: true) == .handled)
+        panel.handle(.spaceDown)
+        #expect(panel.handle(.spaceUp, hasMarkedText: true) == .passThrough)
+        #expect(scheduler.timer == nil)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func queryOrCompositionCancelsPendingOrVisiblePeekAndEmptyResultsRejectNavigation() async throws {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.spaceUp) == .passThrough)
+        #expect(panel.handle(.spaceUp, hasMarkedText: true) == .passThrough)
+        panel.handle(.spaceDown)
+        let stale = scheduler.timer
+        panel.query = "absent"
+        await stale?()
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.handle(.spaceUp) == .passThrough)
+        try await panel.apply(store.searchPrefix("absent"), query: "absent", filter: .all)
+        panel.handle(.down)
+        #expect(panel.selectedID == nil)
+        panel.query = ""
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.rowAction(.enter, for: pin) == .passThrough)
+        panel.handle(.spaceDown)
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .peeking)
+        #expect(panel.handle(.spaceUp, characterPickerVisible: true) == .passThrough)
+        #expect(panel.preview.mode == .hidden)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func pointerAimStartsAtHoverOpeningAndAllowsReversalsNearTheEdge() async {
+        panel.open(pointer: .zero)
+        panel.apply(results, query: "", filter: .all)
+        let frame = CGRect(x: 300, y: 0, width: 348, height: 300)
+        panel.hover(pin, at: CGPoint(x: 200, y: 150))
+        fixture.clock.now.addTimeInterval(0.340)
+        await scheduler.timer?()
+        panel.hover(ordinary[0], at: CGPoint(x: 250, y: 180), previewFrame: frame)
+        #expect(panel.selectedID == pin)
+        panel.hover(ordinary[0], at: CGPoint(x: 220, y: 180), previewFrame: frame)
+        #expect(panel.selectedID == ordinary[0])
+        panel.hover(pin, at: CGPoint(x: frame.maxX, y: 80))
+        panel.hover(ordinary[1], at: CGPoint(x: 250, y: 120), previewFrame: frame)
+        #expect(panel.selectedID == ordinary[1])
+    }
+}

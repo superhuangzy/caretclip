@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 @MainActor
-private final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Scheduler {
+final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Scheduler {
     var frontmostApplication = ClipSource.application(bundleID: "org.front", displayName: "Front")
     var isLowPowerModeEnabled = false
     var isScreenAwake = true
