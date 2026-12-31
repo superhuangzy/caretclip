@@ -1,0 +1,451 @@
+import CaretClipCore
+import Foundation
+import GRDB
+import ImageIO
+import Testing
+
+final class ClipStoreTests {
+    let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    var data: URL { root.appending(component: "data") }
+    var thumbs: URL { root.appending(component: "thumbs") }
+    let clock = FakeClock()
+
+    deinit {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func open() throws -> ClipStore {
+        try ClipStore(dataDirectory: data, thumbnailDirectory: thumbs, clock: clock)
+    }
+
+    @Test func excludesDataAndThumbnailDirectoriesFromBackup() async throws {
+        let store = try open()
+        for directory in [data, thumbs] {
+            #expect(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+        }
+        try await store.close()
+    }
+
+    @Test func initializesAndReopensWALWithTheSameSchema() async throws {
+        for _ in 0 ..< 2 {
+            let store = try open()
+            @Sendable func checkConnection(_ db: Database) throws {
+                #expect(try String.fetchOne(db, sql: "PRAGMA journal_mode") == "wal")
+                for (key, expected) in ["page_size": 4096, "auto_vacuum": 2, "foreign_keys": 1, "synchronous": 1,
+                                        "busy_timeout": 5000, "temp_store": 2, "secure_delete": 1]
+                {
+                    #expect(try Int.fetchOne(db, sql: "PRAGMA \(key)") == expected)
+                }
+                for table in ["clips", "clip_payloads", "clip_file_snapshots", "clips_fts"] {
+                    #expect(try db.tableExists(table))
+                }
+            }
+            try await store.database.read(checkConnection)
+            try await store.database.writeWithoutTransaction(checkConnection)
+            try await store.close()
+        }
+    }
+
+    func capture(_ payload: ClipPayload) -> CapturedClip {
+        CapturedClip(payload: payload, source: .application(bundleID: "org.example", displayName: "编辑"), copiedAt: clock.now)
+    }
+
+    @Test func loadRestoresMetadataOrderedFileSnapshotsAndExactInlineBytes() async throws {
+        let store = try open()
+        var rich = capture(.richText(plainText: "🙂 Hello\u{0000}", rtf: Data([0, 1]), html: Data([0xFF])))
+        rich.clip.pinyinFull = "nihao"
+        rich.clip.pinyinInitials = "nh"
+        let files = capture(.fileList([
+            FileSnapshot(path: "/tmp/z", displayName: "文档", isDirectory: true, utTypeIdentifier: "public.folder"),
+            FileSnapshot(path: "/tmp/a.txt", displayName: "a.txt", isDirectory: false, utTypeIdentifier: "public.text"),
+        ]))
+        let plain = capture(.plainText(String(repeating: "汉", count: 200)))
+        for item in [rich, files, plain] {
+            try await store.save(item)
+        }
+        try await store.close()
+        let reopened = try open()
+        for item in [rich, files, plain] {
+            let loaded = try await reopened.load(item.clip.id)
+            #expect(loaded == item)
+        }
+        let prefix = try await reopened.database.read { db in
+            try String.fetchOne(db, sql: "SELECT plain_text_prefix FROM clips WHERE kind = 'plainText'")
+        }
+        #expect(prefix == String(repeating: "汉", count: 170))
+    }
+
+    func image(width: Int = 960, height: Int = 480) throws -> CapturedClip {
+        let bytes = try encodedImage("public.png", width: width, height: height)
+        let metadata = ImageMetadata(uti: "public.png", width: width, height: height, byteSize: Int64(bytes.count))
+        return capture(.image(data: bytes, metadata: metadata))
+    }
+
+    @Test func componentsUseIndependentThresholdsAndShareIdenticalBlobs() async throws {
+        let store = try open()
+        let small = String(repeating: "s", count: 65536)
+        let large = String(repeating: "l", count: 65537)
+        let rich = capture(.richText(plainText: large, rtf: Data(small.utf8), html: Data(large.utf8)))
+        let other = capture(.richText(plainText: small, rtf: Data(large.utf8), html: Data(small.utf8)))
+        let original = try image(width: 8, height: 8)
+        for item in [capture(.plainText(large)), rich, other, original] {
+            try await store.save(item)
+            let loaded = try await store.load(item.clip.id)
+            #expect(loaded == item)
+        }
+        let paths = try await store.database.read { db throws -> [String] in
+            let inline = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM clip_payloads WHERE length(inline_data) = 65536")
+            #expect(inline == 3)
+            return try String.fetchAll(db, sql: "SELECT blob_rel_path FROM clip_payloads WHERE inline_data IS NULL")
+        }
+        #expect(paths.count == 5)
+        let shared = paths.filter { $0.hasSuffix(".txt") }
+        #expect(shared.count == 2)
+        #expect(Set(shared).count == 1)
+        let png = try #require(paths.first { $0.hasSuffix(".png") })
+        let digest = data.appending(path: png).deletingPathExtension().lastPathComponent
+        #expect(digest.count == 64)
+        #expect(png == "blobs/\(digest.prefix(2))/\(digest).png")
+        #expect(try Data(contentsOf: data.appending(path: png)) == original.payload.components.first?.data)
+    }
+
+    @Test func trigramIndexesLongAndExternalTextAndFilePathsWithoutReplicatingBodies() async throws {
+        let store = try open()
+        let file = FileSnapshot(path: "/secret/项目资料/a", displayName: "a", isDirectory: false, utTypeIdentifier: "public.text")
+        for size in [512, 513, 65537] {
+            let text = String(repeating: "a", count: size - 4) + "tail"
+            try await store.save(capture(.plainText(text)))
+        }
+        try await store.save(capture(.fileList([file])))
+        try await store.database.read { db throws in
+            let lengths = try Int.fetchAll(db, sql: "SELECT length(body) FROM clips_fts WHERE clips_fts MATCH 'tail' ORDER BY 1")
+            #expect(lengths == [513, 65537])
+            let path = try String.fetchOne(db, sql: "SELECT body FROM clips_fts WHERE clips_fts MATCH '项目资'")
+            #expect(path == file.path)
+            let schema = try String.fetchOne(db, sql: "SELECT sql FROM sqlite_schema WHERE name = 'clips_fts'")
+            #expect(schema?.contains("content='clip_search'") == true)
+        }
+    }
+
+    @Test func duplicateCopiesAndReuseKeepIdentityAndPinPosition() async throws {
+        let store = try open()
+        let first = try await store.save(capture(.plainText("one")))
+        try await store.setPinned(true, for: first.id)
+        clock.now.addTimeInterval(1)
+        let second = try await store.save(capture(.plainText("two")))
+        try await store.setPinned(true, for: second.id)
+        clock.now.addTimeInterval(1)
+        let merged = try await store.save(capture(.plainText("one")))
+        #expect(merged.id == first.id)
+        #expect(merged.firstCopiedAt == first.firstCopiedAt)
+        #expect(merged.copyCount == 2)
+        #expect(merged.pinnedAt == first.firstCopiedAt)
+        #expect(merged.lastActivityAt == clock.now)
+        let pinned = try await store.recent()
+        #expect(pinned.map(\.id) == [second.id, first.id])
+        try await store.setPinned(false, for: first.id)
+        try await store.setPinned(false, for: second.id)
+        clock.now.addTimeInterval(1)
+        try await store.recordPaste(second.id, moveToTop: false)
+        let unchanged = try await store.recent(limit: 1)
+        #expect(unchanged.first?.id == first.id)
+        try await store.recordPaste(second.id)
+        let reordered = try await store.recent()
+        #expect(reordered.map(\.id) == [second.id, first.id])
+        #expect(reordered.first?.lastActivityAt == clock.now)
+        #expect(reordered.first?.pasteCount == 2)
+    }
+
+    @Test func thumbnailIsDownsampledOnCaptureAndRegeneratedAfterClearing() async throws {
+        let store = try open()
+        let original = try image()
+        try await store.save(original)
+        let files = try FileManager.default.contentsOfDirectory(at: thumbs, includingPropertiesForKeys: nil)
+        let url = try #require(files.first)
+        #expect(url.lastPathComponent.hasSuffix("_320.png"))
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let decoded = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(decoded.width == 320)
+        #expect(decoded.height == 160)
+        let png = try Data(contentsOf: url)
+        let cached = try await store.thumbnail(for: original.clip.id)
+        #expect(cached == png)
+        try await store.clearThumbnails()
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        let regenerated = try await store.thumbnail(for: original.clip.id)
+        #expect(regenerated == png)
+        #expect(try Data(contentsOf: url) == png)
+    }
+
+    @Test func manualDeletionImmediatelyErasesOnlyUnreferencedCASAndSearchEntries() async throws {
+        let store = try open()
+        let text = String(repeating: "x", count: 70000) + "needle"
+        let plain = try await store.save(capture(.plainText(text)))
+        let rich = try await store.save(capture(.richText(plainText: text, rtf: Data([1]), html: nil)))
+        let picture = try await store.save(image())
+        let file = FileSnapshot(path: "/dir/needle", displayName: "needle", isDirectory: false, utTypeIdentifier: "public.text")
+        try await store.save(capture(.fileList([file])))
+        let paths = try await store.database.read { db in
+            try String.fetchAll(db, sql: "SELECT DISTINCT blob_rel_path FROM clip_payloads WHERE blob_rel_path IS NOT NULL")
+        }
+        let imagePath = try #require(paths.first { $0.hasSuffix(".png") })
+        let textPath = try #require(paths.first { $0.hasSuffix(".txt") })
+        try await store.delete(picture.id)
+        #expect(!FileManager.default.fileExists(atPath: data.appending(path: imagePath).path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: thumbs.path).isEmpty)
+        try await store.delete(plain.id)
+        #expect(FileManager.default.fileExists(atPath: data.appending(path: textPath).path))
+        let remaining = try await store.load(rich.id)
+        #expect(remaining?.payload.plainText == text)
+        try await store.clear(.all)
+        #expect(!FileManager.default.fileExists(atPath: data.appending(path: textPath).path))
+        let wal = data.appending(component: "db.sqlite-wal")
+        #expect(try wal.resourceValues(forKeys: [.fileSizeKey]).fileSize == 0)
+        try await store.database.read { db throws in
+            for table in ["clip_payloads", "clip_file_snapshots", "clips_fts WHERE clips_fts MATCH 'needle'"] {
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == 0)
+            }
+        }
+    }
+
+    @Test func timeWindowsUseLastActivityAndOrdinaryClearsAlwaysKeepPinnedClips() async throws {
+        let store = try open()
+        let noon = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1_720_000_000)).addingTimeInterval(43200)
+        clock.now = noon.addingTimeInterval(-86400)
+        let yesterday = try await store.save(capture(.plainText("yesterday")))
+        let reused = try await store.save(capture(.plainText("reused")))
+        clock.now = noon.addingTimeInterval(-7200)
+        let morning = try await store.save(capture(.plainText("morning")))
+        clock.now = noon.addingTimeInterval(-3600)
+        let hour = try await store.save(capture(.plainText("hour")))
+        clock.now = noon.addingTimeInterval(-900)
+        try await store.save(capture(.plainText("quarter")))
+        clock.now = noon
+        try await store.recordPaste(reused.id)
+        let pinned = try await store.save(capture(.plainText("pinned")))
+        try await store.setPinned(true, for: pinned.id)
+        try await store.clear(.last15Minutes)
+        #expect(try await store.recent().map(\.id) == [pinned.id, hour.id, morning.id, yesterday.id])
+        try await store.clear(.lastHour)
+        #expect(try await store.recent().map(\.id) == [pinned.id, morning.id, yesterday.id])
+        try await store.clear(.today)
+        #expect(try await store.recent().map(\.id) == [pinned.id, yesterday.id])
+        try await store.clear(.history)
+        #expect(try await store.recent().map(\.id) == [pinned.id])
+        try await store.clear(.all)
+        #expect(try await store.recent().isEmpty)
+    }
+
+    @Test func usageIncludesWALAndCountsOnlyExclusiveCASReferencesOnce() async throws {
+        let store = try open()
+        let text = String(repeating: "a", count: 65537)
+        let one = try await store.save(capture(.plainText(text)))
+        let two = try await store.save(capture(.richText(plainText: text, rtf: nil, html: nil)))
+        let picture = try await store.save(image())
+        func sqliteBytes() throws -> Int64 {
+            try ["db.sqlite", "db.sqlite-wal"].reduce(0) { total, name in
+                let size = try #require(data.appending(component: name).resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                return total + Int64(size)
+            }
+        }
+        let usage = try await store.storageUsage()
+        #expect(try usage.historyBytes == sqliteBytes() + 65537 + picture.totalPayloadBytes)
+        #expect(usage.pinnedBytes == 0)
+        #expect(usage.thumbnailBytes > 0)
+        try await store.setPinned(true, for: one.id)
+        try await store.setPinned(true, for: picture.id)
+        let shared = try await store.storageUsage()
+        #expect(try shared.historyBytes == sqliteBytes())
+        #expect(shared.pinnedBytes == picture.totalPayloadBytes)
+        try await store.setPinned(true, for: two.id)
+        try await store.clearThumbnails()
+        let pinned = try await store.storageUsage()
+        #expect(try pinned.historyBytes == sqliteBytes())
+        #expect(pinned.pinnedBytes == picture.totalPayloadBytes + 65537)
+        #expect(pinned.thumbnailBytes == 0)
+    }
+
+    @Test func countAndAgeShareTheirPreviewAndProtectPinnedAndLatestClips() async throws {
+        let store = try open()
+        let pinned = try await store.save(capture(.plainText("pinned")))
+        try await store.setPinned(true, for: pinned.id)
+        try await store.save(capture(.plainText("old")))
+        clock.now.addTimeInterval(8 * 86400)
+        let recent = try await store.save(capture(.plainText("recent")))
+        let latest = try await store.save(capture(.plainText("latest")))
+        let age = RetentionPolicy(countLimit: nil, retentionDays: 7)
+        #expect(try await store.estimateEvictions(for: age) == 1)
+        #expect(try await store.recent().count == 4)
+        #expect(try await store.applyRetention(age) == 1)
+        #expect(try await store.recent().map(\.id) == [pinned.id, latest.id, recent.id])
+        let both = RetentionPolicy(countLimit: 1, retentionDays: 7)
+        #expect(try await store.estimateEvictions(for: both) == 1)
+        #expect(try await store.applyRetention(both) == 1)
+        clock.now.addTimeInterval(30 * 86400)
+        #expect(try await store.applyRetention(both) == 0)
+        #expect(try await store.recent().map(\.id) == [pinned.id, latest.id])
+        let next = try await store.save(capture(.plainText("next")))
+        #expect(try await store.recent().map(\.id) == [pinned.id, next.id])
+    }
+
+    @Test func budgetEvictsOldestExternalBeforeInlineAndNeverTheLatestOrPinned() async throws {
+        let store = try open()
+        let pinned = try await store.save(image(width: 12))
+        try await store.setPinned(true, for: pinned.id)
+        let tiny = try await store.save(capture(.plainText("oldest")))
+        clock.now.addTimeInterval(1)
+        let oldestBlob = try await store.save(capture(.richText(plainText: "large", rtf: Data(repeating: 1, count: 90000), html: nil)))
+        clock.now.addTimeInterval(1)
+        let newerBlob = try await store.save(image())
+        clock.now.addTimeInterval(1)
+        let newest = try await store.save(image(width: 40))
+        let usage = try await store.storageUsage()
+        let one = RetentionPolicy(byteLimit: usage.historyBytes - 90000)
+        #expect(try await store.estimateEvictions(for: one) == 1)
+        #expect(try await store.applyRetention(one) == 1)
+        #expect(try await store.load(oldestBlob.id) == nil)
+        #expect(try await store.recent().map(\.id) == [pinned.id, newest.id, newerBlob.id, tiny.id])
+        let tight = RetentionPolicy(byteLimit: 1)
+        #expect(try await store.estimateEvictions(for: tight) == 2)
+        #expect(try await store.applyRetention(tight) == 2)
+        #expect(try await store.recent().map(\.id) == [pinned.id, newest.id])
+    }
+
+    @Test func orphanGracePeriodStartsAtEvictionAndSurvivesRelaunch() async throws {
+        let store = try open()
+        let picture = try await store.save(image())
+        let path = try await store.database.read { db in
+            try String.fetchOne(db, sql: "SELECT blob_rel_path FROM clip_payloads")
+        }
+        let blob = try data.appending(path: #require(path))
+        let thumb = try #require(FileManager.default.contentsOfDirectory(at: thumbs, includingPropertiesForKeys: nil).first)
+        clock.now.addTimeInterval(3600)
+        let kept = try await store.save(image(width: 20))
+        #expect(try await store.applyRetention(RetentionPolicy(countLimit: 1)) == 1)
+        #expect(try await store.load(picture.id) == nil)
+        try await store.close()
+        let reopened = try open()
+        clock.now.addTimeInterval(599)
+        try await reopened.collectGarbage()
+        #expect(FileManager.default.fileExists(atPath: blob.path))
+        #expect(FileManager.default.fileExists(atPath: thumb.path))
+        clock.now.addTimeInterval(2)
+        try await reopened.collectGarbage()
+        #expect(!FileManager.default.fileExists(atPath: blob.path))
+        #expect(!FileManager.default.fileExists(atPath: thumb.path))
+        #expect(try await reopened.load(kept.id)?.clip == kept)
+    }
+
+    @Test(arguments: [CASStage.beforeWrite, .beforeCommit])
+    func interruptedCASNeverPublishesPartialData(_ stage: CASStage) async throws {
+        let store = try open()
+        await store.setCASFault { current in
+            if current == stage { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        let item = capture(.plainText(String(repeating: "x", count: 65537) + "rollback"))
+        await #expect(throws: CocoaError.self) { try await store.save(item) }
+        try await store.close()
+        let reopened = try open()
+        #expect(try await reopened.recent().isEmpty)
+        try await reopened.database.read { db throws in
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM clip_payloads") == 0)
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM clips_fts WHERE clips_fts MATCH 'rollback'") == 0)
+        }
+        let files = FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL]
+        let blobs = try #require(files).filter { $0.pathExtension == "txt" }
+        #expect(blobs.count == (stage == .beforeWrite ? 0 : 1))
+        if let orphan = blobs.first {
+            #expect(try Data(contentsOf: orphan) == Data(item.payload.plainText.utf8))
+            clock.now.addTimeInterval(599)
+            try await reopened.collectGarbage()
+            #expect(FileManager.default.fileExists(atPath: orphan.path))
+            clock.now.addTimeInterval(2)
+            try await reopened.collectGarbage()
+            #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        }
+    }
+
+    @Test func concurrentWALCaptureSearchEraseAndSelfPasteStayUnique() async throws {
+        let store = try open()
+        let board = FakePasteboard()
+        let pipeline = CapturePipeline(pasteboard: board, clock: clock)
+        let seed = capture(.plainText("pinned"))
+        try await store.save(seed)
+        try await store.setPinned(true, for: seed.clip.id)
+        let start = ContinuousClock.now
+        for round in 0 ..< 12 {
+            let target = try await store.save(capture(.plainText("ordinary \(round)")))
+            board.copy([["public.utf8-plain-text": Data("pinned".utf8)]])
+            let copy = try #require(await pipeline.pollNow())
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0 ..< 3 {
+                    group.addTask { try await store.save(copy) }
+                    group.addTask {
+                        let rows = try await store.recent()
+                        #expect(rows.count == Set(rows.map(\.contentFingerprint)).count)
+                    }
+                }
+                group.addTask { try await store.delete(target.id) }
+                group.addTask { try await store.clear(.history) }
+                group.addTask {
+                    let selected = try #require(try await store.load(seed.clip.id))
+                    try await pipeline.write(selected.payload, source: selected.clip.source)
+                    try await store.recordPaste(selected.clip.id)
+                    #expect(await pipeline.pollNow() == nil)
+                }
+                try await group.waitForAll()
+            }
+        }
+        let result = try await store.recent()
+        #expect(result.count == 1)
+        #expect(result.first?.id == seed.clip.id)
+        #expect(result.first?.copyCount == 37)
+        #expect(result.first?.pasteCount == 12)
+        #expect(start.duration(to: .now) < .seconds(2))
+    }
+
+    @Test func clearPreviewUsesTheSameWindowAndRefusesChangesDuringConfirmation() async throws {
+        let store = try open()
+        let pinned = try await store.save(capture(.plainText("pin")))
+        try await store.setPinned(true, for: pinned.id)
+        let older = try await store.save(capture(.plainText("older")))
+        clock.now.addTimeInterval(901)
+        try await store.save(capture(.plainText("recent")))
+        let preview = try await store.previewClear(.last15Minutes)
+        #expect(preview.historyCount == 1)
+        #expect(preview.pinnedCount == 0)
+        clock.now.addTimeInterval(901)
+        #expect(try await store.clear(.last15Minutes, confirming: preview))
+        #expect(try await store.recent().map(\.id) == [pinned.id, older.id])
+        let all = try await store.previewClear(.all)
+        #expect(all.historyCount == 1)
+        #expect(all.pinnedCount == 1)
+        try await store.save(capture(.plainText("arrived during confirmation")))
+        let accepted = try await store.clear(.all, confirming: all)
+        #expect(!accepted)
+        #expect(try await store.recent().count == 3)
+    }
+
+    @Test func sharedBlobOnlyReducesBudgetWhenItsLastOrdinaryReferenceExpires() async throws {
+        let store = try open()
+        let text = String(repeating: "s", count: 70000)
+        try await store.save(capture(.plainText(text)))
+        try await store.save(capture(.richText(plainText: text, rtf: Data([1]), html: nil)))
+        let latest = try await store.save(capture(.plainText("newest")))
+        let usage = try await store.storageUsage()
+        let policy = RetentionPolicy(countLimit: 2, byteLimit: usage.historyBytes - 60000)
+        #expect(try await store.estimateEvictions(for: policy) == 2)
+        #expect(try await store.applyRetention(policy) == 2)
+        #expect(try await store.recent().map(\.id) == [latest.id])
+    }
+
+    @Test func missingOrPurgedCacheDoesNotInterruptStatisticsOrClearing() async throws {
+        let store = try open()
+        let picture = try await store.save(image())
+        try FileManager.default.removeItem(at: thumbs)
+        #expect(try await store.storageUsage().thumbnailBytes == 0)
+        try await store.clearThumbnails()
+        #expect(try await store.thumbnail(for: picture.id) != nil)
+        #expect(try await store.storageUsage().thumbnailBytes > 0)
+    }
+}

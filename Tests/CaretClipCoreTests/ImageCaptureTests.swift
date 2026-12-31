@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 
-private func encodedImage(_ type: String, width: Int = 32, height: Int = 32) throws -> Data {
+func encodedImage(_ type: String, width: Int = 32, height: Int = 32) throws -> Data {
     if type == "public.webp" || type == "public.heic" {
         let name = type == "public.webp" ? "pixel.webp" : "square.heic"
         let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/\(name)")

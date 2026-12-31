@@ -69,6 +69,11 @@ public struct CapturedClip: Sendable, Equatable {
     public var clip: Clip
     public let payload: ClipPayload
 
+    init(clip: Clip, payload: ClipPayload) {
+        self.clip = clip
+        self.payload = payload
+    }
+
     public init(payload: ClipPayload, source: ClipSource, copiedAt: Date, id: UUID = UUID()) {
         self.payload = payload
         clip = Clip(
