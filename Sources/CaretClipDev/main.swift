@@ -1,0 +1,3 @@
+import CaretClipApp
+
+AppDelegate.run()

@@ -1,0 +1,16 @@
+import Foundation
+import Testing
+
+@Test func menuBarAppUsesBuildSettings() throws {
+    let plist = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../App/Info.plist")
+    let data = try Data(contentsOf: plist)
+    let value = try PropertyListSerialization.propertyList(from: data, format: nil)
+    let info = try #require(value as? [String: Any])
+    #expect(info["LSUIElement"] as? Bool == true)
+    #expect(info["CFBundleIdentifier"] as? String == "$(PRODUCT_BUNDLE_IDENTIFIER)")
+    #expect(info["CFBundleName"] as? String == "$(PRODUCT_NAME)")
+    #expect(info["CFBundleDisplayName"] as? String == "$(PRODUCT_NAME)")
+    #expect(info["CFBundleShortVersionString"] as? String == "$(MARKETING_VERSION)")
+    #expect(info["CFBundleVersion"] as? String == "$(CURRENT_PROJECT_VERSION)")
+    #expect(info["LSMinimumSystemVersion"] as? String == "$(MACOSX_DEPLOYMENT_TARGET)")
+}

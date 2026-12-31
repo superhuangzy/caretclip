@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install development tools
+        run: brew install swiftlint swiftformat xcodegen
+      - name: Select Xcode 16.4
+        run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Check Swift sources and lint fixtures
+        run: |
+          swiftlint lint --strict
+          ./Scripts/test-lint.sh
+          swiftformat --lint .
+      - name: Build and test all SwiftPM targets
+        run: |
+          swift build
+          swift test
+      - name: Verify development app
+        run: ./Scripts/package-dev-app.sh
+      - name: Build unsigned release shell
+        run: |
+          xcodegen generate --spec App/project.yml
+          xcodebuild -project App/CaretClip.xcodeproj -scheme CaretClip \
+            -configuration Release -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO build

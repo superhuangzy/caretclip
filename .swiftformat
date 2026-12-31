@@ -1,0 +1,3 @@
+--swiftversion 6.1
+--trailing-commas collections-only
+--exclude .build,.swiftpm,Config/KeyboardShortcutsCLT/Upstream
