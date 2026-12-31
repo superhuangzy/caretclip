@@ -17,7 +17,7 @@ private struct StorageAllocation {
     let history: Int64
     let pinned: Int64
     let ordinaryBlobs: Int64
-    private let candidates: [(id: UUID, bytes: Int64)]
+    private let candidates: [UUID]
 
     init(_ db: Database, sqliteBytes: Int64, indexWeights: inout [UUID: Int64]) throws {
         let index = try Self.indexShares(db, cache: &indexWeights)
@@ -52,7 +52,7 @@ private struct StorageAllocation {
         var pinnedDatabase: Int64 = 0
         var pinnedBlobs: Int64 = 0
         var historyBlobs: Int64 = 0
-        var ordinary: [(id: UUID, bytes: Int64, external: Bool)] = []
+        var ordinary: [(id: UUID, external: Bool)] = []
         var cumulativeWeight: Int64 = 0
         var allocated: Int64 = 0
         while let row = try rows.next() {
@@ -69,14 +69,14 @@ private struct StorageAllocation {
                 pinnedBlobs += external ?? 0
             } else {
                 historyBlobs += external ?? 0
-                ordinary.append((id, share + (external ?? 0), external != nil))
+                ordinary.append((id, external != nil))
             }
         }
         history = sqliteBytes - pinnedDatabase + historyBlobs
         pinned = pinnedDatabase + pinnedBlobs
         ordinaryBlobs = historyBlobs
         let eligible = ordinary.dropLast()
-        candidates = (eligible.filter(\.external) + eligible.filter { !$0.external }).map { ($0.id, $0.bytes) }
+        candidates = (eligible.filter(\.external) + eligible.filter { !$0.external }).map(\.id)
     }
 
     /// Charge actual FTS pages to their owners. Only a shared index needs per-body compression measurements.
@@ -141,17 +141,26 @@ private struct StorageAllocation {
         }
     }
 
-    func evict(over limit: Int64, ids: inout [UUID]) {
-        let required = Set(ids)
-        var deficit = history - limit
-        for clip in candidates where required.contains(clip.id) {
-            deficit -= clip.bytes
+    func evictions(including required: [UUID], fits: ([UUID]) throws -> Bool) rethrows -> [UUID] {
+        let mandatory = Set(required)
+        let order = required + candidates.filter { !mandatory.contains($0) }
+        // Usually one eviction suffices. Bracket a larger reduction before narrowing to the first fitting prefix.
+        var lower = max(1, required.count)
+        var upper = lower
+        while upper < order.count {
+            if try fits(Array(order.prefix(upper))) { break }
+            lower = upper + 1
+            upper = min(order.count, upper * 2)
         }
-        for clip in candidates where !required.contains(clip.id) {
-            guard deficit > 0 else { break }
-            ids.append(clip.id)
-            deficit -= clip.bytes
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if try fits(Array(order.prefix(middle))) {
+                upper = middle
+            } else {
+                lower = middle + 1
+            }
         }
+        return Array(order.prefix(upper))
     }
 }
 
@@ -165,12 +174,44 @@ public extension ClipStore {
         if let limit = policy.byteLimit, (ordinaryCount ?? 0) > 1 {
             let sqlite = try sqliteBytes()
             if try sqlite > availableSQLiteBytes(limit) {
-                let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite, indexWeights: &indexWeights) }
+                var allocation = try storageAllocation(sqliteBytes: sqlite)
                 payloadUpperBound = allocation.ordinaryBlobs
-                allocation.evict(over: max(0, limit), ids: &ids)
+                if allocation.history > limit, allocation.pinned > 0 {
+                    // A WAL frame for a pinned counter update can include unrelated history on the same page.
+                    try reclaimPages(under: availableSQLiteBytes(limit))
+                    allocation = try storageAllocation(sqliteBytes: sqliteBytes())
+                }
+                if allocation.history > limit {
+                    ids = try allocation.evictions(including: ids) { try projectedHistory(removing: $0) <= limit }
+                }
             }
         }
         return RetentionPreview(policy: policy, ids: ids)
+    }
+
+    /// A row's share of SQLite space need not be recoverable: a shared page can stay allocated.
+    private func projectedHistory(removing ids: [UUID]) throws -> Int64 {
+        let directory = dataDirectory
+        var weights = indexWeights
+        return try database.writeWithoutTransaction { db in
+            let spill = try Int.fetchOne(db, sql: "PRAGMA cache_spill") ?? 1
+            // A cancelled preview must not enlarge the WAL with uncommitted frames.
+            try db.execute(sql: "PRAGMA cache_spill = OFF")
+            defer { try? db.execute(sql: "PRAGMA cache_spill = \(spill)") }
+            var bytes: Int64 = 0
+            try db.inTransaction {
+                _ = try Self.deleteRows(ids, in: db, directory: directory)
+                // Flush pending FTS5 segments into the transaction before measuring its surviving pages.
+                try db.inSavepoint { .commit }
+                guard let liveBytes = try Int64.fetchOne(db, sql: """
+                SELECT (page_count - freelist_count) * page_size
+                FROM pragma_page_count, pragma_freelist_count, pragma_page_size
+                """) else { throw CocoaError(.fileReadUnknown) }
+                bytes = try StorageAllocation(db, sqliteBytes: liveBytes, indexWeights: &weights).history
+                return .rollback
+            }
+            return bytes
+        }
     }
 
     /// A paste or pin can change which clips will be pruned without changing the count.
@@ -247,9 +288,12 @@ public extension ClipStore {
         }
     }
 
+    private func storageAllocation(sqliteBytes: Int64) throws -> StorageAllocation {
+        try database.read { db in try StorageAllocation(db, sqliteBytes: sqliteBytes, indexWeights: &indexWeights) }
+    }
+
     func storageUsage() throws -> StorageUsage {
-        let sqlite = try sqliteBytes()
-        let allocation = try database.read { db in try StorageAllocation(db, sqliteBytes: sqlite, indexWeights: &indexWeights) }
+        let allocation = try storageAllocation(sqliteBytes: sqliteBytes())
         let thumbBytes = try thumbnailFiles().reduce(Int64(0)) { total, file in
             try total + Int64(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }

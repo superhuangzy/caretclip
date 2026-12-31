@@ -189,6 +189,10 @@ public actor ClipStore {
             """)
         }
         try migrator.migrate(database)
+        // Opening a GRDB pool writes a WAL frame even without a capture. Keep the post-GC budget stable on relaunch.
+        try database.writeWithoutTransaction { db in
+            _ = try db.checkpoint(.truncate)
+        }
     }
 
     public func close() throws {

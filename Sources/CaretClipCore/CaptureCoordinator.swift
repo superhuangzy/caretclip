@@ -12,6 +12,7 @@ public final class CaptureCoordinator {
     private var cancelObservation: Cancellation?
     private var cancelTimer: Cancellation?
     private var pendingPoll: Task<Void, Never>?
+    private var deactivation: (version: Int, source: ClipSource)?
     private var screenAwake = true
     private var systemAwake = true
     private var lowPower = false
@@ -34,7 +35,7 @@ public final class CaptureCoordinator {
         screenAwake = workspace.isScreenAwake
         systemAwake = true
         lowPower = workspace.isLowPowerModeEnabled
-        cancelObservation = workspace.observe { [weak self] event in await self?.receive(event) }
+        cancelObservation = workspace.observe { [weak self] event in self?.receive(event) }
         state = await pipeline.state
         updateSchedule()
     }
@@ -69,12 +70,14 @@ public final class CaptureCoordinator {
         await pendingPoll?.value
     }
 
-    private func receive(_ event: WorkspaceEvent) async {
+    private func receive(_ event: WorkspaceEvent) {
         let wasRunning = running
         switch event {
         case let .didDeactivateApplication(source, version):
-            // A newer copy may belong to another deactivation already queued behind this one.
-            await poll(source: source, matching: version)
+            // The first app leaving this pasteboard version owns it, even across several rapid switches.
+            guard version == pipeline.changeCount else { return }
+            if deactivation?.version != version { deactivation = (version, source) }
+            enqueuePoll(source: source, matching: version)
             return
         case .screenSleep: screenAwake = false
         case .screenWake: screenAwake = true
@@ -83,7 +86,7 @@ public final class CaptureCoordinator {
         case let .lowPowerModeChanged(value): lowPower = value
         }
         updateSchedule()
-        if running, !wasRunning { await pollNow() }
+        if running, !wasRunning { enqueuePoll(source: workspace.frontmostApplication, matching: pipeline.changeCount) }
     }
 
     private func updateSchedule() {
@@ -112,22 +115,22 @@ public final class CaptureCoordinator {
 
     public func pollNow(source: ClipSource? = nil) async {
         let count = pipeline.changeCount
-        await poll(source: source ?? workspace.frontmostApplication, matching: count)
+        enqueuePoll(source: source ?? workspace.frontmostApplication, matching: count)
+        await pendingPoll?.value
     }
 
-    private func poll(source: ClipSource, matching count: Int) async {
+    private func enqueuePoll(source: ClipSource, matching count: Int) {
         guard running else { return }
         let previous = pendingPoll
-        let poll = Task {
+        pendingPoll = Task {
             let interval = ClipInterval.capture.begin()
             defer { interval.end() }
-            let capture = await pipeline.pollNow(source: source, matching: count)
+            let owner = deactivation.flatMap { $0.version == count ? $0.source : nil } ?? source
+            let capture = await pipeline.pollNow(source: owner, matching: count)
             await synchronizeState()
             // Panel opens and shutdown both need the last capture committed.
             await previous?.value
             if let capture { await onCapture(capture) }
         }
-        pendingPoll = poll
-        await poll.value
     }
 }

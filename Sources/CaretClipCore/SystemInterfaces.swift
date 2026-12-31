@@ -46,7 +46,8 @@ public protocol WorkspaceMonitor: Sendable {
     var frontmostApplication: ClipSource { get }
     var isLowPowerModeEnabled: Bool { get }
     var isScreenAwake: Bool { get }
-    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) async -> Void) -> Cancellation
+    /// Deliver deactivations on the notification turn, before an already scheduled poll can run.
+    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) -> Void) -> Cancellation
 }
 
 @MainActor

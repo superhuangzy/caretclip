@@ -7,7 +7,7 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     var frontmostApplication = ClipSource.application(bundleID: "org.front", displayName: "Front")
     var isLowPowerModeEnabled = false
     var isScreenAwake = true
-    var observation: (@MainActor @Sendable (WorkspaceEvent) async -> Void)?
+    var observation: (@MainActor @Sendable (WorkspaceEvent) -> Void)?
     var timer: (@MainActor @Sendable () async -> Void)?
     var interval: TimeInterval?
     var delay: TimeInterval?
@@ -15,7 +15,7 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     var acquisitions = 0
     var releases = 0
 
-    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) async -> Void) -> Cancellation {
+    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) -> Void) -> Cancellation {
         observation = receive
         return { self.observation = nil }
     }
@@ -73,30 +73,32 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     let copy = [["public.utf8-plain-text": Data("copy".utf8)]]
     let editor = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
     board.copy(copy)
-    await environment.observation?(.didDeactivateApplication(editor, changeCount: board.changeCount))
+    environment.observation?(.didDeactivateApplication(editor, changeCount: board.changeCount))
+    await capture.pollNow()
     #expect(sources == [editor])
     board.copy(copy)
     let passwords = ClipSource.application(bundleID: "com.apple.Passwords", displayName: "Passwords")
-    await environment.observation?(.didDeactivateApplication(passwords, changeCount: board.changeCount))
+    environment.observation?(.didDeactivateApplication(passwords, changeCount: board.changeCount))
+    await capture.pollNow()
     #expect(board.requested.isEmpty)
-    await environment.observation?(.lowPowerModeChanged(true))
+    environment.observation?(.lowPowerModeChanged(true))
     #expect(environment.interval == 1)
     #expect(environment.tolerance == 0.3)
     #expect(environment.releases == 1)
-    await environment.observation?(.lowPowerModeChanged(false))
+    environment.observation?(.lowPowerModeChanged(false))
     #expect(environment.acquisitions == 2)
-    await environment.observation?(.screenSleep)
-    await environment.observation?(.systemSleep)
+    environment.observation?(.screenSleep)
+    environment.observation?(.systemSleep)
     #expect(environment.timer == nil)
     #expect(environment.releases == 2)
     board.copy(copy)
-    await environment.observation?(.systemWake)
+    environment.observation?(.systemWake)
     #expect(board.requested.isEmpty)
-    await environment.observation?(.screenWake)
-    #expect(sources == [editor, environment.frontmostApplication])
+    environment.observation?(.screenWake)
     #expect(environment.acquisitions == 3)
     #expect(environment.interval == 0.5)
     await capture.stop()
+    #expect(sources == [editor, environment.frontmostApplication])
 }
 
 @MainActor @Test(arguments: [false, true])
@@ -113,11 +115,42 @@ func queuedDeactivationCannotReadANewerCopyFromAnExcludedApp(switchedAgain: Bool
     board.copy([["public.utf8-plain-text": Data("excluded".utf8)]])
     let passwordEvent = WorkspaceEvent.didDeactivateApplication(environment.frontmostApplication, changeCount: board.changeCount)
     if switchedAgain { environment.frontmostApplication = .application(bundleID: "org.editor", displayName: "Editor") }
-    await environment.observation?(event)
-    if switchedAgain { await environment.observation?(passwordEvent) }
+    environment.observation?(event)
+    if switchedAgain { environment.observation?(passwordEvent) }
     await capture.pollNow()
     #expect(board.requested.isEmpty)
     await capture.stop()
+}
+
+@MainActor @Test(arguments: [false, true])
+func anAlreadyQueuedPollUsesTheDeactivatingSourceBeforeReadingPayload(fromTimer: Bool) async throws {
+    let board = FakePasteboard()
+    let environment = FakeEnvironment()
+    let passwords = ClipSource.application(bundleID: "com.apple.Passwords", displayName: "Passwords")
+    environment.frontmostApplication = passwords
+    var captured: [ClipSource] = []
+    let capture = CaptureCoordinator(
+        pipeline: CapturePipeline(pasteboard: board, clock: FakeClock()),
+        workspace: environment, scheduler: environment, power: environment
+    ) { captured.append($0.clip.source) }
+    await capture.start()
+    let timer = try #require(environment.timer)
+    let pending = Task {
+        if fromTimer { await timer() } else { await capture.pollNow() }
+    }
+    board.copy([["public.utf8-plain-text": Data("excluded".utf8)]])
+    environment.observation?(.didDeactivateApplication(passwords, changeCount: board.changeCount))
+    let editor = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
+    environment.frontmostApplication = editor
+    environment.observation?(.didDeactivateApplication(editor, changeCount: board.changeCount))
+    await pending.value
+    await capture.pollNow()
+    #expect(board.requested.isEmpty)
+    #expect(captured.isEmpty)
+    board.copy([["public.utf8-plain-text": Data("ordinary".utf8)]])
+    environment.observation?(.didDeactivateApplication(editor, changeCount: board.changeCount))
+    await capture.stop()
+    #expect(captured == [editor])
 }
 
 @Test func stalePollLeavesReplacementForItsOwnSource() async {

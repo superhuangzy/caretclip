@@ -32,7 +32,7 @@ struct SystemWorkspaceMonitor: WorkspaceMonitor {
         return .application(bundleID: id, displayName: app?.localizedName ?? id)
     }
 
-    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) async -> Void) -> Cancellation {
+    func observe(_ receive: @escaping @MainActor @Sendable (WorkspaceEvent) -> Void) -> Cancellation {
         let center = NSWorkspace.shared.notificationCenter
         let events: [Notification.Name: WorkspaceEvent] = [
             NSWorkspace.screensDidSleepNotification: .screenSleep,
@@ -42,17 +42,17 @@ struct SystemWorkspaceMonitor: WorkspaceMonitor {
         ]
         var tokens = events.map { name, event in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                Task { await receive(event) }
+                MainActor.assumeIsolated { receive(event) }
             }
         }
         tokens.append(center.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { note in
             let count = pasteboard.changeCount
             let source = Self.source(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
-            Task { await receive(.didDeactivateApplication(source, changeCount: count)) }
+            MainActor.assumeIsolated { receive(.didDeactivateApplication(source, changeCount: count)) }
         })
         let power = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
             let enabled = ProcessInfo.processInfo.isLowPowerModeEnabled
-            Task { await receive(.lowPowerModeChanged(enabled)) }
+            MainActor.assumeIsolated { receive(.lowPowerModeChanged(enabled)) }
         }
         return {
             tokens.forEach(center.removeObserver)

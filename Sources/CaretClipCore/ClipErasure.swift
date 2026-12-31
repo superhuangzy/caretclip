@@ -33,7 +33,7 @@ public struct ClearPreview: Sendable {
     public let pinnedCount: Int
     fileprivate let scope: ClearScope
     fileprivate let date: Date
-    fileprivate let changes: Int
+    fileprivate let revision: UInt64
 }
 
 public extension ClipStore {
@@ -50,7 +50,7 @@ public extension ClipStore {
             """)
             let row = try Row.fetchOne(counts)
             return ClearPreview(historyCount: row?["history"] ?? 0, pinnedCount: row?["pinned"] ?? 0,
-                                scope: scope, date: now, changes: db.totalChangesCount)
+                                scope: scope, date: now, revision: searchRevision)
         }
     }
 
@@ -58,7 +58,7 @@ public extension ClipStore {
     @discardableResult
     func clear(_ scope: ClearScope, confirming preview: ClearPreview? = nil) throws -> Bool {
         let ids: [UUID]? = try database.writeWithoutTransaction { db in
-            if let preview, preview.scope != scope || preview.changes != db.totalChangesCount { return nil }
+            if let preview, preview.scope != scope || preview.revision != searchRevision { return nil }
             let predicate = scope.predicate(at: preview?.date ?? clock.now)
             let selection = try db.cachedStatement(literal: "SELECT id FROM clips WHERE \(predicate)")
             return try UUID.fetchAll(selection)
@@ -137,30 +137,7 @@ public extension ClipStore {
                     """)
                     return .commit
                 }
-                let parts = try db.cachedStatement(sql: """
-                SELECT p.blob_rel_path, p.role FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
-                WHERE p.clip_id = ? AND (p.blob_rel_path IS NOT NULL OR (p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList')))
-                """)
-                let delete = try db.cachedStatement(sql: "DELETE FROM clips WHERE id = ?")
-                var rebuild = false
-                var removedIndexedBody = false
-                for id in ids {
-                    for part in try Row.fetchAll(parts, arguments: [id]) {
-                        let indexed = part[1] as String == "plainText"
-                        if indexed { removedIndexedBody = true }
-                        guard let path: String = part[0] else { continue }
-                        paths.insert(path)
-                        guard indexed else { continue }
-                        let url = try StoredComponent.url(path, in: directory)
-                        if !FileManager.default.fileExists(atPath: url.path) {
-                            // FTS5 needs the original tokens to unindex a row. Rebuild once from the surviving rows.
-                            try db.execute(sql: "DELETE FROM clip_payloads WHERE clip_id = ? AND role = 'plainText'", arguments: [id])
-                            rebuild = true
-                        }
-                    }
-                    try delete.execute(arguments: [id])
-                }
-                if removedIndexedBody { try Self.repairIndex(db, rebuild: rebuild) }
+                paths = try Self.deleteRows(ids, in: db, directory: directory)
                 let referenced = try db.cachedStatement(sql: "SELECT 1 FROM clip_payloads WHERE blob_rel_path = ? LIMIT 1")
                 paths = try paths.filter { try Int.fetchOne(referenced, arguments: [$0]) == nil }
                 if automatic {
@@ -198,6 +175,36 @@ public extension ClipStore {
             if scope == .all { cleanup.attempt { try clearThumbnails() } }
         }
         if let failure = cleanup.failure { throw failure }
+    }
+
+    /// Shared by the committed deletion and the rollback-only retention estimate.
+    internal static func deleteRows(_ ids: [UUID], in db: Database, directory: URL) throws -> Set<String> {
+        var paths: Set<String> = []
+        let parts = try db.cachedStatement(sql: """
+        SELECT p.blob_rel_path, p.role FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
+        WHERE p.clip_id = ? AND (p.blob_rel_path IS NOT NULL OR (p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList')))
+        """)
+        let delete = try db.cachedStatement(sql: "DELETE FROM clips WHERE id = ?")
+        var rebuild = false
+        var removedIndexedBody = false
+        for id in ids {
+            for part in try Row.fetchAll(parts, arguments: [id]) {
+                let indexed = part[1] as String == "plainText"
+                if indexed { removedIndexedBody = true }
+                guard let path: String = part[0] else { continue }
+                paths.insert(path)
+                guard indexed else { continue }
+                let url = try StoredComponent.url(path, in: directory)
+                if !FileManager.default.fileExists(atPath: url.path) {
+                    // FTS5 needs the original tokens to unindex a row. Rebuild once from the surviving rows.
+                    try db.execute(sql: "DELETE FROM clip_payloads WHERE clip_id = ? AND role = 'plainText'", arguments: [id])
+                    rebuild = true
+                }
+            }
+            try delete.execute(arguments: [id])
+        }
+        if removedIndexedBody { try Self.repairIndex(db, rebuild: rebuild) }
+        return paths
     }
 
     private static func repairIndex(_ db: Database, rebuild: Bool) throws {
