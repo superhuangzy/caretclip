@@ -35,7 +35,7 @@ public struct PasteboardItemReader {
 public typealias Cancellation = @MainActor @Sendable () -> Void
 
 public enum WorkspaceEvent: Sendable {
-    case didDeactivateApplication(ClipSource)
+    case didDeactivateApplication(ClipSource, changeCount: Int)
     case screenSleep, screenWake
     case systemSleep, systemWake
     case lowPowerModeChanged(Bool)

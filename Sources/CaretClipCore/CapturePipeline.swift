@@ -60,7 +60,9 @@ public actor CapturePipeline {
         lastChangeCount = try pasteboard.replaceContents(with: items)
     }
 
-    public func pollNow(source fallback: ClipSource = .unknown) -> CapturedClip? {
+    nonisolated var changeCount: Int { pasteboard.changeCount }
+
+    public func pollNow(source fallback: ClipSource = .unknown, matching expected: Int? = nil) -> CapturedClip? {
         if pasteboard.accessBehavior == .alwaysDeny || state == .accessDenied {
             resume()
             return nil
@@ -70,6 +72,7 @@ public actor CapturePipeline {
             return nil
         }
         let count = pasteboard.changeCount
+        if let expected, expected != count { return nil }
         guard count != lastChangeCount else { return nil }
         lastChangeCount = count
         if case let .paused(pause) = state {

@@ -73,10 +73,11 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     let copy = [["public.utf8-plain-text": Data("copy".utf8)]]
     let editor = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
     board.copy(copy)
-    await environment.observation?(.didDeactivateApplication(editor))
+    await environment.observation?(.didDeactivateApplication(editor, changeCount: board.changeCount))
     #expect(sources == [editor])
     board.copy(copy)
-    await environment.observation?(.didDeactivateApplication(.application(bundleID: "com.apple.Passwords", displayName: "Passwords")))
+    let passwords = ClipSource.application(bundleID: "com.apple.Passwords", displayName: "Passwords")
+    await environment.observation?(.didDeactivateApplication(passwords, changeCount: board.changeCount))
     #expect(board.requested.isEmpty)
     await environment.observation?(.lowPowerModeChanged(true))
     #expect(environment.interval == 1)
@@ -96,6 +97,34 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     #expect(environment.acquisitions == 3)
     #expect(environment.interval == 0.5)
     await capture.stop()
+}
+
+@MainActor @Test func queuedDeactivationCannotReadANewerCopyFromAnExcludedApp() async {
+    let board = FakePasteboard()
+    let environment = FakeEnvironment()
+    let capture = CaptureCoordinator(
+        pipeline: CapturePipeline(pasteboard: board, clock: FakeClock()),
+        workspace: environment, scheduler: environment, power: environment
+    ) { _ in Issue.record("Captured an excluded copy") }
+    await capture.start()
+    let event = WorkspaceEvent.didDeactivateApplication(environment.frontmostApplication, changeCount: board.changeCount)
+    environment.frontmostApplication = .application(bundleID: "com.apple.Passwords", displayName: "Passwords")
+    board.copy([["public.utf8-plain-text": Data("excluded".utf8)]])
+    await environment.observation?(event)
+    await capture.pollNow()
+    #expect(board.requested.isEmpty)
+    await capture.stop()
+}
+
+@Test func stalePollLeavesReplacementForItsOwnSource() async {
+    let board = FakePasteboard()
+    let pipeline = CapturePipeline(pasteboard: board, clock: FakeClock())
+    let old = board.changeCount
+    board.copy([["public.utf8-plain-text": Data("editor".utf8)]])
+    #expect(await pipeline.pollNow(matching: old) == nil)
+    #expect(board.requested.isEmpty)
+    let editor = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
+    #expect(await pipeline.pollNow(source: editor)?.clip.source == editor)
 }
 
 @MainActor @Test func timedPauseAndDenialControlPowerAndResumption() async {

@@ -66,8 +66,9 @@ public final class CaptureCoordinator {
     private func receive(_ event: WorkspaceEvent) async {
         let wasRunning = running
         switch event {
-        case let .didDeactivateApplication(source):
-            await pollNow(source: source)
+        case let .didDeactivateApplication(source, version):
+            let count = pipeline.changeCount
+            await poll(source: count == version ? source : workspace.frontmostApplication, matching: count)
             return
         case .screenSleep: screenAwake = false
         case .screenWake: screenAwake = true
@@ -104,13 +105,17 @@ public final class CaptureCoordinator {
     }
 
     public func pollNow(source: ClipSource? = nil) async {
+        let count = pipeline.changeCount
+        await poll(source: source ?? workspace.frontmostApplication, matching: count)
+    }
+
+    private func poll(source: ClipSource, matching count: Int) async {
         guard running else { return }
-        let application = source ?? workspace.frontmostApplication
         let previous = pendingPoll
         let poll = Task {
             let interval = ClipInterval.capture.begin()
             defer { interval.end() }
-            let capture = await pipeline.pollNow(source: application)
+            let capture = await pipeline.pollNow(source: source, matching: count)
             await synchronizeState()
             // Panel opens and shutdown both need the last capture committed.
             await previous?.value

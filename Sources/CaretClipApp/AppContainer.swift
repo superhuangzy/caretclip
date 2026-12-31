@@ -65,7 +65,8 @@ final class AppContainer {
         store = try ClipStore(clock: clock, retentionPolicy: preferences.retentionPolicy)
         let pipeline = CapturePipeline(pasteboard: pasteboard, clock: clock)
         capture = CaptureCoordinator(
-            pipeline: pipeline, workspace: SystemWorkspaceMonitor(), scheduler: scheduler, power: SystemPowerActivityController()
+            pipeline: pipeline, workspace: SystemWorkspaceMonitor(pasteboard: pasteboard),
+            scheduler: scheduler, power: SystemPowerActivityController()
         ) { [store] clip in
             do {
                 try await store.save(clip)

@@ -22,6 +22,7 @@ struct SystemScheduler: Scheduler {
 
 @MainActor
 struct SystemWorkspaceMonitor: WorkspaceMonitor {
+    let pasteboard: any PasteboardClient
     var frontmostApplication: ClipSource { Self.source(NSWorkspace.shared.frontmostApplication) }
     var isLowPowerModeEnabled: Bool { ProcessInfo.processInfo.isLowPowerModeEnabled }
     var isScreenAwake: Bool { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
@@ -45,8 +46,9 @@ struct SystemWorkspaceMonitor: WorkspaceMonitor {
             }
         }
         tokens.append(center.addObserver(forName: NSWorkspace.didDeactivateApplicationNotification, object: nil, queue: .main) { note in
+            let count = pasteboard.changeCount
             let source = Self.source(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
-            Task { await receive(.didDeactivateApplication(source)) }
+            Task { await receive(.didDeactivateApplication(source, changeCount: count)) }
         })
         let power = NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
             let enabled = ProcessInfo.processInfo.isLowPowerModeEnabled
