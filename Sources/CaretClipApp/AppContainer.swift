@@ -19,7 +19,7 @@ final class AppContainer {
     private let defaults: UserDefaults
     private let startedAt: Date
     private var cancelMaintenance: Cancellation?
-    private var warmup: Task<Void, Never>?
+    private(set) var warmup: Task<Void, Never>?
     private var stopped = false
 
     private(set) var access = AccessibilityAccessState.notGranted
