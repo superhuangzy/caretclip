@@ -35,6 +35,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 let app = try AppContainer(loginItem: loginItem, startedAt: startedAt)
+                _ = QuickPanelController(app: app)
                 container = app
                 await app.start()
                 guard !terminating else { return }

@@ -105,6 +105,88 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test func panelSearchIncludesOlderHistoryAndDeepMultiwordHits() async throws {
+        let deep = "剪贴板" + String(repeating: "x", count: 600) + " ocean"
+        let old = try await store.save(fixture.capture(.plainText(deep)))
+        for index in 1 ... 101 {
+            try await store.save(fixture.capture(.plainText("recent \(index)")))
+        }
+        panel.open()
+        try await panel.refresh(in: store)
+        #expect(panel.hits.count == 113)
+        #expect(panel.hits.contains { $0.id == old.id })
+        panel.query = "ocean jtb"
+        panel.filter = .text
+        try await panel.refresh(in: store)
+        #expect(panel.hits.map(\.id) == [old.id])
+        #expect(panel.selectedID == old.id)
+        #expect(panel.counts[.text] == 1)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func initialSelectionKeepsTopPinVisibleAndExplicitTargetsSurviveIncrementalSearch() {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.navigationTarget == nil)
+        panel.handle(.down)
+        #expect(panel.navigationTarget == ordinary[1])
+        panel.handle(.slot(9, plainText: false))
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.selectedID == ordinary[8])
+        panel.close()
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        panel.handle(.click(pin))
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.selectedID == pin)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func pinnedConfirmationNeverDeletesOrPastesThroughCompositionOrCancellation() {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.rowAction(.delete, for: pin) == .confirmDelete(pin))
+        #expect(panel.pendingDeletion == pin)
+        #expect(panel.handle(.enter, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.enter, characterPickerVisible: true) == .passThrough)
+        #expect(panel.handle(.escape) == .handled)
+        #expect(panel.pendingDeletion == nil)
+        #expect(panel.isVisible)
+        #expect(panel.handle(.delete) == .confirmDelete(pin))
+        #expect(panel.handle(.enter) == .delete(pin))
+        #expect(panel.pendingDeletion == nil)
+        #expect(panel.handle(.delete) == .confirmDelete(pin))
+        panel.close()
+        #expect(panel.pendingDeletion == nil)
+    }
+}
+
+extension QuickPanelTests {
+    @Test func imagePreviewLoadsFullCASPayloadOnlyOnDemandAndReleasesOnBothExits() async throws {
+        let clip = try await store.save(fixture.image(width: 720, height: 450))
+        panel.open()
+        panel.filter = .images
+        try await panel.refresh(in: store)
+        #expect(try await panel.loadPreview(in: store) == nil)
+        #expect(panel.preview.fullImage == nil)
+        for closePanel in [false, true] {
+            panel.handle(.spaceDown)
+            panel.handle(.spaceUp)
+            #expect(try await panel.loadPreview(in: store)?.clip.id == clip.id)
+            #expect(panel.preview.fullImage?.width == 720)
+            if closePanel {
+                panel.close()
+            } else {
+                panel.handle(.escape)
+            }
+            #expect(panel.preview.fullImage == nil)
+        }
+    }
+}
+
+extension QuickPanelTests {
     @Test func imeAndCharacterPickerOwnEscapeAndTabBeforeSearchAndPanelDismissal() {
         panel.open()
         panel.query = "needle"

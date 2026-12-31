@@ -1,0 +1,170 @@
+import Carbon
+import CaretClipCore
+import SwiftUI
+
+@MainActor
+final class QuickPanelInput: NSObject, NSTextFieldDelegate {
+    let panel: QuickPanelState
+    private let keyboard: SystemKeyboardLayoutKeyCodeResolver
+    private weak var field: NSTextField?
+    var onEffect: ((QuickPanelEffect) -> Void)?
+
+    init(panel: QuickPanelState, keyboard: SystemKeyboardLayoutKeyCodeResolver) {
+        self.panel = panel
+        self.keyboard = keyboard
+    }
+
+    var editor: NSTextView? { field?.currentEditor() as? NSTextView }
+
+    var composition: (hasMarkedText: Bool, characterPickerVisible: Bool) {
+        let picker = NSApp?.windows.contains { $0.isVisible && $0.className.contains("CharacterPicker") } == true
+        return (editor?.hasMarkedText() == true, picker)
+    }
+
+    func makeField() -> NSTextField {
+        let field = SearchField(frame: .zero)
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 13.5)
+        field.maximumNumberOfLines = 1
+        field.usesSingleLineMode = true
+        field.contentType = NSTextContentType(rawValue: "CaretClip.historyQuery")
+        field.placeholderString = L10n.string("panel.search")
+        field.delegate = self
+        self.field = field
+        return field
+    }
+
+    func focus() {
+        field?.window?.makeFirstResponder(field)
+        configureEditor()
+    }
+
+    func reset() {
+        field?.abortEditing()
+        field?.stringValue = ""
+    }
+
+    private func configureEditor() {
+        guard let editor else { return }
+        editor.isAutomaticTextCompletionEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.inlinePredictionType = .no
+    }
+
+    func controlTextDidBeginEditing(_: Notification) { configureEditor() }
+
+    func controlTextDidChange(_: Notification) {
+        guard let field, editor?.hasMarkedText() != true else { return }
+        panel.query = field.stringValue
+    }
+
+    func control(_: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard let key = command(selector, flags: NSApp?.currentEvent?.modifierFlags ?? []) else { return false }
+        return send(key, marked: textView.hasMarkedText())
+    }
+
+    @discardableResult
+    func send(_ key: QuickPanelKey, marked: Bool = false) -> Bool {
+        let guardState = composition
+        let effect = panel.handle(key, hasMarkedText: marked || guardState.hasMarkedText,
+                                  characterPickerVisible: guardState.characterPickerVisible, pointer: NSEvent.mouseLocation)
+        guard effect != .passThrough else { return false }
+        onEffect?(effect)
+        return true
+    }
+
+    func handle(_ event: NSEvent) -> Bool {
+        let code = Int(event.keyCode)
+        if event.type == .keyUp { return code == kVK_Space && send(.spaceUp) }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let responder = (event.window ?? NSApp?.keyWindow)?.firstResponder as? NSTextView
+        let selection = (responder?.selectedRange().length ?? 0) > 0
+        if let key = shortcut(code: event.keyCode, flags: flags, hasSelection: selection) {
+            if event.isARepeat, key == .togglePin || key == .delete { return true }
+            return send(key)
+        }
+        if code == kVK_Escape {
+            let input = composition
+            if input.hasMarkedText || input.characterPickerVisible {
+                // The IME may consume Escape before the field delegate sees it. Disarm Cycle now.
+                panel.handle(.escape, hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
+                return false
+            }
+        }
+        // During search, AppKit delivers these commands through the field editor after input methods.
+        guard editor == nil || field?.window?.isKeyWindow == false, flags.isEmpty || flags == .shift else { return false }
+        switch code {
+        case kVK_Escape: return send(.escape)
+        case kVK_Tab: return send(flags == .shift ? .backTab : .tab)
+        case kVK_Return, kVK_ANSI_KeypadEnter: return send(flags == .shift ? .shiftEnter : .enter)
+        case kVK_UpArrow: return send(.up)
+        case kVK_DownArrow: return send(.down)
+        default: return false
+        }
+    }
+
+    func shortcut(code: CGKeyCode, flags: NSEvent.ModifierFlags, hasSelection: Bool = false) -> QuickPanelKey? {
+        let key = Int(code)
+        switch flags.intersection([.command, .shift, .option, .control]) {
+        case .command, [.command, .shift]:
+            let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+            if let index = digits.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
+            guard !flags.contains(.shift) else { return nil }
+            if key == kVK_Return || key == kVK_ANSI_KeypadEnter { return .commandEnter }
+            if code == keyboard.keyCode(for: "c") { return .copy(hasSelection: hasSelection) }
+            if code == keyboard.keyCode(for: ",") { return .settings }
+        case .option:
+            if key == kVK_Delete { return .delete }
+            if key == kVK_UpArrow { return .optionUp }
+            if key == kVK_DownArrow { return .optionDown }
+            if code == keyboard.keyCode(for: "p", command: false) { return .togglePin }
+        case .control:
+            if code == keyboard.keyCode(for: "n", command: false) { return .controlN }
+            if code == keyboard.keyCode(for: "p", command: false) { return .controlP }
+        case []:
+            if key == kVK_Space { return .spaceDown }
+            if key == kVK_PageUp { return .pageUp }
+            if key == kVK_PageDown { return .pageDown }
+        default: break
+        }
+        return nil
+    }
+
+    func command(_ selector: Selector, flags: NSEvent.ModifierFlags) -> QuickPanelKey? {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+             #selector(NSResponder.insertLineBreak(_:)):
+            if flags.contains(.command) { return .commandEnter }
+            return flags.contains(.shift) ? .shiftEnter : .enter
+        case #selector(NSResponder.cancelOperation(_:)): return .escape
+        case #selector(NSResponder.moveUp(_:)): return .up
+        case #selector(NSResponder.moveDown(_:)): return .down
+        case #selector(NSResponder.insertTab(_:)): return .tab
+        case #selector(NSResponder.insertBacktab(_:)): return .backTab
+        default: return nil
+        }
+    }
+}
+
+private final class SearchField: NSTextField {
+    override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+}
+
+struct PanelSearchField: NSViewRepresentable {
+    let input: QuickPanelInput
+    let query: String
+
+    func makeNSView(context _: Context) -> NSTextField { input.makeField() }
+
+    func updateNSView(_ field: NSTextField, context _: Context) {
+        if input.editor?.hasMarkedText() != true, field.stringValue != query {
+            field.stringValue = query
+        }
+    }
+}

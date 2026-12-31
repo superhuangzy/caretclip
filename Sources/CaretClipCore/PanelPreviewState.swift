@@ -1,6 +1,28 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Observation
+
+public extension QuickPanelState {
+    func loadPreview(in store: ClipStore) async throws -> CapturedClip? {
+        guard preview.mode != .hidden, let id = selectedID else { return nil }
+        guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
+        try Task.checkCancellation()
+        if case let .image(bytes, _) = clip.payload {
+            let image = try await Self.previewImage(bytes)
+            try Task.checkCancellation()
+            cacheFullImage(image, for: id)
+        }
+        return preview.mode != .hidden && selectedID == id ? clip : nil
+    }
+
+    private nonisolated static func previewImage(_ bytes: Data) async throws -> CGImage {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, options),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { throw CocoaError(.fileReadCorruptFile) }
+        return image
+    }
+}
 
 @Observable @MainActor
 public final class PanelPreviewState {

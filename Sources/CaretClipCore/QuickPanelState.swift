@@ -32,11 +32,18 @@ public final class QuickPanelState {
     public private(set) var phase = Phase.closed
     public var isVisible: Bool { phase != .closed }
     public private(set) var hits: [ClipMatch] = []
+    public private(set) var pendingDeletion: UUID?
     public private(set) var selectedID: UUID? {
-        didSet { if oldValue != selectedID { preview.selectionChanged() } }
+        didSet {
+            if oldValue != selectedID {
+                pendingDeletion = nil
+                preview.selectionChanged()
+            }
+        }
     }
 
     public private(set) var isKeyboardNavigating = true
+    public var navigationTarget: UUID? { userSelected && isKeyboardNavigating ? selectedID : nil }
     private var lastPointer: CGPoint?
     private var userSelected = false
     public private(set) var counts: [ClipFilter: Int] = [:]
@@ -99,6 +106,11 @@ public final class QuickPanelState {
             if key == .spaceUp { preview.cancelSpace() }
             return .passThrough
         }
+        if let id = pendingDeletion {
+            pendingDeletion = nil
+            if key == .escape { return .handled }
+            if key == .enter { return .delete(id) }
+        }
         switch key {
         case .up, .controlP: move(by: -1, pointer: pointer)
         case .down, .controlN: move(by: 1, pointer: pointer)
@@ -136,10 +148,12 @@ public final class QuickPanelState {
             return hasSelection ? .passThrough : paste(.copyOnly)
         case let .slot(number, plainText):
             guard number >= 1, number <= slots.count else { return .handled }
+            userSelected = true
             selectedID = slots[number - 1]
             return paste(plainText ? .plainText : .original)
         case let .click(id):
             guard hits.contains(where: { $0.id == id }) else { return .handled }
+            userSelected = true
             selectedID = id
             return paste(.original)
         case .togglePin, .delete:
@@ -151,12 +165,19 @@ public final class QuickPanelState {
 
     public func rowAction(_ key: QuickPanelKey, for id: UUID) -> QuickPanelEffect {
         guard let hit = hits.first(where: { $0.id == id }) else { return .handled }
+        pendingDeletion = nil
         switch key {
         case .togglePin:
             userSelected = true
             selectedID = id
             return .setPinned(id, !hit.isPinned)
-        case .delete: return hit.isPinned ? .confirmDelete(id) : .delete(id)
+        case .delete:
+            guard hit.isPinned else { return .delete(id) }
+            phase = .toggle
+            selectedID = id
+            userSelected = true
+            pendingDeletion = id
+            return .confirmDelete(id)
         default: return .passThrough
         }
     }
@@ -164,6 +185,24 @@ public final class QuickPanelState {
     private func paste(_ action: PasteAction, forcePaste: Bool = false) -> QuickPanelEffect {
         guard let selectedID else { return .handled }
         return .paste(selectedID, action, forcePaste: forcePaste)
+    }
+
+    public func performPaste(
+        _ id: UUID, action: PasteAction, forcePaste: Bool, store: ClipStore, coordinator: PasteCoordinator,
+        dismiss: @MainActor () -> Void
+    ) async throws -> PasteOutcome {
+        guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
+        guard isVisible, selectedID == id else { throw CancellationError() }
+        let moveToTop = preferences.moveToTop
+        let outcome = try await coordinator.perform(action, clip: clip, defaultPaste: preferences.defaultPaste, forcePaste: forcePaste) {
+            close()
+            dismiss()
+        }
+        switch outcome {
+        case .copied, .pasted: try await store.recordPaste(id, moveToTop: moveToTop)
+        case .busy, .allFilesMissing: break
+        }
+        return outcome
     }
 
     private func move(by delta: Int, pointer: CGPoint?) {
@@ -176,7 +215,7 @@ public final class QuickPanelState {
     }
 
     public func hover(_ id: UUID, at point: CGPoint, previewFrame: CGRect? = nil) {
-        guard isVisible, !isKeyboardNavigating || lastPointer != point,
+        guard isVisible, pendingDeletion == nil, !isKeyboardNavigating || lastPointer != point,
               hits.contains(where: { $0.id == id }) else { return }
         let previous = lastPointer
         lastPointer = point
@@ -194,6 +233,16 @@ public final class QuickPanelState {
     public func cacheFullImage(_ image: CGImage, for id: UUID) {
         guard isVisible, preview.mode != .hidden, selectedID == id else { return }
         preview.fullImage = image
+    }
+
+    public func refresh(in store: ClipStore) async throws {
+        let query = query
+        let filter = filter
+        // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
+        for try await results in store.search(query, filter: filter, limit: .max) {
+            try Task.checkCancellation()
+            apply(results, query: query, filter: filter)
+        }
     }
 
     public func apply(_ results: ClipSearchResults, query: String, filter: ClipFilter) {

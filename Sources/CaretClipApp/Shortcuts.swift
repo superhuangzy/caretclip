@@ -85,7 +85,7 @@ final class GlobalShortcuts {
         }
     }
 
-    private func stopWatching() {
+    func stopWatching() {
         cancelTimer?()
         cancelTimer = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
