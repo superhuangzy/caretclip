@@ -65,7 +65,9 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
     }
 
     func control(_: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        guard let key = command(selector, flags: NSApp?.currentEvent?.modifierFlags ?? []) else { return false }
+        let event = NSApp?.currentEvent
+        let code = event?.type == .keyDown ? event?.keyCode : nil
+        guard let key = command(selector, flags: event?.modifierFlags ?? [], keyCode: code) else { return false }
         return send(key, marked: textView.hasMarkedText())
     }
 
@@ -96,6 +98,7 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
                 panel.handle(.escape, hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
                 return false
             }
+            if panel.phase == .armed || panel.phase == .cycling { return send(.escape) }
         }
         // During search, AppKit delivers these commands through the field editor after input methods.
         guard editor == nil || field?.window?.isKeyWindow == false, flags.isEmpty || flags == .shift else { return false }
@@ -136,12 +139,17 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         return nil
     }
 
-    func command(_ selector: Selector, flags: NSEvent.ModifierFlags) -> QuickPanelKey? {
+    func command(_ selector: Selector, flags: NSEvent.ModifierFlags, keyCode: CGKeyCode? = nil) -> QuickPanelKey? {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
              #selector(NSResponder.insertLineBreak(_:)):
-            if flags.contains(.command) { return .commandEnter }
-            return flags.contains(.shift) ? .shiftEnter : .enter
+            guard let keyCode, Int(keyCode) == kVK_Return || Int(keyCode) == kVK_ANSI_KeypadEnter else { return nil }
+            switch flags.intersection([.command, .shift, .option, .control]) {
+            case []: return .enter
+            case .shift: return .shiftEnter
+            case .command: return .commandEnter
+            default: return nil
+            }
         case #selector(NSResponder.cancelOperation(_:)): return .escape
         case #selector(NSResponder.moveUp(_:)): return .up
         case #selector(NSResponder.moveDown(_:)): return .down

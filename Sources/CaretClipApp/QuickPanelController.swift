@@ -73,7 +73,7 @@ final class QuickPanelController {
         query = state.query
         filter = state.filter
         search = Task { [state, store = app.store] in
-            do { try await state.refresh(in: store) }
+            do { try await state.refresh(in: store, live: true) }
             catch {
                 if !Task.isCancelled { DiagnosticCategory.search.log.error("History query failed") }
             }
@@ -218,8 +218,5 @@ final class QuickPanelController {
         case let .delete(id): try await app.store.delete(id)
         default: return
         }
-        guard state.isVisible, !Task.isCancelled else { return }
-        refresh()
-        await search?.value
     }
 }

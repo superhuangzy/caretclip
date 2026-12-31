@@ -235,11 +235,11 @@ public final class QuickPanelState {
         preview.fullImage = image
     }
 
-    public func refresh(in store: ClipStore) async throws {
+    public func refresh(in store: ClipStore, live: Bool = false) async throws {
         let query = query
         let filter = filter
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
-        for try await results in store.search(query, filter: filter, limit: .max) {
+        for try await results in store.search(query, filter: filter, limit: .max, live: live) {
             try Task.checkCancellation()
             apply(results, query: query, filter: filter)
         }
@@ -248,11 +248,12 @@ public final class QuickPanelState {
     public func apply(_ results: ClipSearchResults, query: String, filter: ClipFilter) {
         guard isVisible, self.query == query, self.filter == filter else { return }
         hits = results.hits
-        if hits.isEmpty { preview.dismiss() }
+        let selectionSurvives = selectedID.map { id in hits.contains { $0.id == id } } ?? false
+        if hits.isEmpty || (selectedID != nil && !selectionSurvives) { preview.dismiss() }
         counts = results.counts
         let searching = isSearching
         slots = hits.lazy.filter { searching || !$0.isPinned }.prefix(9).map(\.id)
-        if userSelected, hits.contains(where: { $0.id == selectedID }) { return }
+        if userSelected, selectionSurvives { return }
         selectedID = slots.first ?? hits.first?.id
     }
 

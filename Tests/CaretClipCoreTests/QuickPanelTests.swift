@@ -62,6 +62,73 @@ struct QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test func visiblePanelFollowsCapturePinEvictionAndClearWithItsCurrentFilter() async throws {
+        try await store.warmSearch()
+        panel.open()
+        panel.filter = .text
+        let added = fixture.capture(.plainText("selection fragment"))
+        var updates = 0
+        for try await result in store.search("", filter: panel.filter, limit: .max, live: true) {
+            panel.apply(result, query: "", filter: .text)
+            updates += 1
+            switch updates {
+            case 1:
+                #expect(panel.counts[.text] == 11)
+                try await store.save(added)
+            case 2:
+                #expect(panel.slots.first == added.clip.id)
+                #expect(panel.counts[.text] == 12)
+                try await store.setPinned(true, for: added.clip.id)
+            case 3:
+                #expect(panel.counts[.pinned] == 2)
+                #expect(panel.slots.first == ordinary[0])
+                panel.handle(.down)
+                panel.handle(.spaceDown)
+                panel.handle(.spaceUp)
+                #expect(panel.preview.mode == .locked)
+                try await store.applyRetention(RetentionPolicy(countLimit: 1))
+            case 4:
+                #expect(panel.preview.mode == .hidden)
+                #expect(panel.selectedID == ordinary.first)
+                #expect(panel.slots == [ordinary[0]])
+                try await store.clear(.all)
+            case 5:
+                #expect(panel.hits.isEmpty && panel.slots.isEmpty && panel.selectedID == nil)
+                #expect(panel.counts[.text] == 0)
+                try await store.close()
+            default:
+                Issue.record("Unexpected refresh")
+                return
+            }
+        }
+        #expect(updates == 5)
+    }
+
+    @Test func liveUpdatesKeepAnUnchangedDeepSelectionAndItsLockedPreview() async throws {
+        let clip = try await store.save(fixture.capture(.plainText(String(repeating: "x", count: 600) + "hiddenneedle")))
+        try await store.save(fixture.capture(.plainText("hiddenneedle")))
+        try await store.warmSearch()
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        panel.query = "hiddenneedle"
+        var updates = store.search(panel.query, live: true).makeAsyncIterator()
+        let prefix = try #require(try await updates.next())
+        panel.apply(prefix, query: panel.query, filter: .all)
+        let full = try #require(try await updates.next())
+        panel.apply(full, query: panel.query, filter: .all)
+        if panel.selectedID != clip.id { panel.handle(.down) }
+        #expect(panel.selectedID == clip.id)
+        #expect(panel.preview.mode == .locked)
+        try await store.save(fixture.capture(.plainText("unrelated")))
+        let next = try #require(try await updates.next())
+        panel.apply(next, query: panel.query, filter: .all)
+        #expect(panel.selectedID == clip.id)
+        #expect(panel.preview.mode == .locked)
+        try await store.close()
+    }
+
     @Test func searchRanksAcrossSectionsAndRejectsStalePages() async throws {
         panel.open()
         panel.query = "match"

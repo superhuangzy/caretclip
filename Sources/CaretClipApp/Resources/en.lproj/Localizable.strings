@@ -55,7 +55,8 @@
 "panel.search" = "Search clipboard history…";
 "panel.empty" = "No clipboard history yet";
 "panel.emptyHint" = "Copy text, images, or files and they will appear here.";
-"panel.noMatches" = "No clips matching “%@” (press Esc to clear)";
+"panel.noMatches" = "No clips matching “%@”";
+"panel.clearSearchHint" = "Press Esc to clear";
 "panel.emptyCategory" = "No clips in this category";
 "panel.emptyPinned" = "No pinned clips yet (press ⌥P on any clip to pin)";
 "panel.paused" = "Capture paused";

@@ -4,7 +4,7 @@ import CaretClipCore
 @MainActor
 struct SystemKeyboardLayoutKeyCodeResolver: KeyboardLayoutKeyCodeResolver {
     func pasteKeyCode() -> CGKeyCode? {
-        keyCode(for: "v") ?? CGKeyCode(kVK_ANSI_V)
+        keyCode(for: "v")
     }
 
     @MainActor

@@ -57,13 +57,13 @@ public extension ClipStore {
                             now: clock.now.timeIntervalSinceReferenceDate, serial: serial).page
     }
 
-    nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100) -> AsyncThrowingStream<ClipSearchResults, Error> {
+    nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100,
+                            live: Bool = false) -> AsyncThrowingStream<ClipSearchResults, Error>
+    {
         AsyncThrowingStream { continuation in
             let producer = Task {
-                let interval = ClipInterval.search.begin()
-                defer { interval.end() }
                 do {
-                    try await publish(query, filter: filter, limit: limit, to: continuation)
+                    try await publish(query, filter: filter, limit: limit, live: live, to: continuation)
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -73,9 +73,26 @@ public extension ClipStore {
         }
     }
 
-    private func publish(_ input: String, filter: ClipFilter, limit: Int,
-                         to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
+    private func publish(_ input: String, filter: ClipFilter, limit: Int, live: Bool,
+                         to output: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
+        guard live else { return try await searchOnce(input, filter: filter, limit: limit, to: output) }
+        let id = UUID()
+        let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        searchObservers[id] = signal
+        defer { searchObservers[id] = nil }
+        try await searchOnce(input, filter: filter, limit: limit, to: output)
+        for await _ in changes {
+            // A partial page can temporarily hide a locked preview selected from the previous deep results.
+            try await searchOnce(input, filter: filter, limit: limit, incremental: false, to: output)
+        }
+    }
+
+    private func searchOnce(_ input: String, filter: ClipFilter, limit: Int, incremental: Bool = true,
+                            to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
+    {
+        let interval = ClipInterval.search.begin()
+        defer { interval.end() }
         if searchArena == nil {
             try continuation.yield(searchPrefix(input, filter: filter, limit: limit, serial: false))
             try await warmSearch()
@@ -87,14 +104,17 @@ public extension ClipStore {
             let now = clock.now.timeIntervalSinceReferenceDate
             let hot = arena.search(input, filter: filter, limit: max(0, limit), now: now)
             let page = hot.page
-            continuation.yield(page)
-            guard let pattern = query.trigramPattern else { return }
+            guard let pattern = query.trigramPattern else {
+                continuation.yield(page)
+                return
+            }
+            if incremental { continuation.yield(page) }
             let combined = try await database.read { db in
                 try arena.supplement(hot, in: db, pattern: pattern, query: query, now: now)
             }
             try Task.checkCancellation()
             guard revision == searchRevision else { continue }
-            if combined != page { continuation.yield(combined) }
+            if !incremental || combined != page { continuation.yield(combined) }
             return
         }
     }

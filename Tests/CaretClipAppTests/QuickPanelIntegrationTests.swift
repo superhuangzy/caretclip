@@ -60,6 +60,15 @@ struct QuickPanelIntegrationTests {
 }
 
 extension QuickPanelIntegrationTests {
+    @Test func formattedWhitespaceUsesTheSameVisibleControlsWithoutAlteringRichBytes() {
+        let html = Data("<span> \t</span>".utf8)
+        let payload = ClipPayload.richText(plainText: " \t", rtf: nil, html: html)
+        for formatted in [true, false] {
+            #expect(PreviewText.render(payload, formatted: formatted).string == "␠␉")
+        }
+        #expect(payload.components.map(\.data) == [Data(" \t".utf8), html])
+    }
+
     @Test func previewTextSwitchesRichRepresentationWithoutChangingPayload() throws {
         let rtf = Data(#"{\rtf1\ansi\b Title\b0}"#.utf8)
         let html = Data("<script>hidden</script><strong>Title</strong>".utf8)

@@ -32,6 +32,9 @@ enum PreviewText {
                 let text = NSMutableAttributedString(attributedString: rich)
                 text.mutableString.replaceOccurrences(of: "[\u{FFFC}\u{200C}\u{200B}]", with: "", options: .regularExpression,
                                                       range: NSRange(location: 0, length: text.length))
+                if text.string.unicodeScalars.allSatisfy(\.properties.isWhitespace) {
+                    text.mutableString.setString(text.string.clipDisplayText)
+                }
                 return text
             }
         }

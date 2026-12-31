@@ -38,3 +38,12 @@ private func strings(_ language: String) throws -> [String: String] {
     let expected = translated ? "已暂停记录（剩余 7 分钟）" : "Capture paused (7 min left)"
     #expect(L10n.string("panel.timed", 7) == expected)
 }
+
+@Test(arguments: ["en", "zh-Hans"])
+func clearingSearchHintSurvivesQueryTruncation(_ language: String) throws {
+    let localized = try strings(language)
+    let hint = try #require(localized["panel.clearSearchHint"])
+    #expect(hint.contains("Esc"))
+    #expect(!hint.contains("%@"))
+    #expect(localized["panel.noMatches"]?.contains("%@") == true)
+}

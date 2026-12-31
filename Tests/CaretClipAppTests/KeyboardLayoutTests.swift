@@ -5,7 +5,9 @@ import Testing
 
 @MainActor @Test func mainThreadResolvesPasteKeyInActiveLayout() throws {
     MainActor.assertIsolated()
-    let key = try #require(SystemKeyboardLayoutKeyCodeResolver().pasteKeyCode())
+    let resolver = SystemKeyboardLayoutKeyCodeResolver()
+    let key = try #require(resolver.pasteKeyCode())
+    #expect(key == resolver.keyCode(for: "v"))
     #expect(key < 128)
 }
 
@@ -36,10 +38,36 @@ import Testing
     #expect(input.shortcut(code: 36, flags: []) == nil)
     #expect(input.shortcut(code: 53, flags: []) == nil)
     #expect(input.shortcut(code: 36, flags: .command) == .commandEnter)
-    #expect(input.command(#selector(NSResponder.insertNewline(_:)), flags: .shift) == .shiftEnter)
+    #expect(input.command(#selector(NSResponder.insertNewline(_:)), flags: .shift, keyCode: 36) == .shiftEnter)
     #expect(input.command(#selector(NSResponder.insertBacktab(_:)), flags: .shift) == .backTab)
     #expect(input.command(#selector(NSResponder.cancelOperation(_:)), flags: []) == .escape)
     #expect(input.command(#selector(NSResponder.moveLeft(_:)), flags: []) == nil)
+}
+
+@MainActor @Test func editingCommandsCannotConfirmDeletionOrPaste() {
+    let input = QuickPanelInput(panel: QuickPanelState(clock: TestClock(), scheduler: SystemScheduler()),
+                                keyboard: SystemKeyboardLayoutKeyCodeResolver())
+    let newline = #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+    #expect(input.command(newline, flags: .control, keyCode: 31) == nil)
+    #expect(input.command(newline, flags: [], keyCode: 31) == nil)
+    #expect(input.command(newline, flags: .option, keyCode: 36) == nil)
+    #expect(input.command(#selector(NSResponder.insertLineBreak(_:)), flags: .control, keyCode: 36) == nil)
+    #expect(input.command(newline, flags: .shift, keyCode: 36) == .shiftEnter)
+    #expect(input.command(newline, flags: [], keyCode: 76) == .enter)
+}
+
+@MainActor @Test func escapeWithTriggerModifiersCancelsCycleBeforeRelease() throws {
+    let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+    let input = QuickPanelInput(panel: panel, keyboard: SystemKeyboardLayoutKeyCodeResolver())
+    let escape = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.shift, .command],
+                                               timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1b}",
+                                               charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+    panel.hotKeyDown()
+    panel.hotKeyDown()
+    #expect(panel.phase == .cycling)
+    #expect(input.handle(escape))
+    #expect(!panel.isVisible)
+    #expect(panel.modifiersReleased() == .handled)
 }
 
 @MainActor @Test func searchFieldEditorKeepsMarkedTextAndOnlyCommitsUnmarkedCommands() throws {

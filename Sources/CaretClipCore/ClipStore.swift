@@ -20,7 +20,11 @@ public actor ClipStore {
     var thumbnailGeneration = 0
     var casFault: (@Sendable (CASStage) throws -> Void)?
     var searchArena: SearchArena?
-    var searchRevision: UInt64 = 0
+    var searchObservers: [UUID: AsyncStream<Void>.Continuation] = [:]
+    var searchRevision: UInt64 = 0 {
+        didSet { for observer in searchObservers.values { observer.yield(()) } }
+    }
+
     var searchWarmup: Task<Void, Error>?
 
     func searchChanged(_ row: Row) {
@@ -189,6 +193,8 @@ public actor ClipStore {
 
     public func close() throws {
         searchWarmup?.cancel()
+        for observer in searchObservers.values { observer.finish() }
+        searchObservers.removeAll()
         searchRevision &+= 1
         searchArena = nil
         try database.barrierWriteWithoutTransaction { db in

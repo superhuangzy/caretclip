@@ -80,6 +80,11 @@ struct QuickPanelView: View {
             VStack(spacing: 6) {
                 if panel.isSearching {
                     Text(L10n.string("panel.noMatches", panel.query.clipDisplayText))
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Text(L10n.string("panel.clearSearchHint"))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else if panel.filter == .all {
                     Text(L10n.string("panel.empty")).fontWeight(.medium)
                     Text(L10n.string("panel.emptyHint")).foregroundStyle(.secondary)
