@@ -99,7 +99,8 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     await capture.stop()
 }
 
-@MainActor @Test func queuedDeactivationCannotReadANewerCopyFromAnExcludedApp() async {
+@MainActor @Test(arguments: [false, true])
+func queuedDeactivationCannotReadANewerCopyFromAnExcludedApp(switchedAgain: Bool) async {
     let board = FakePasteboard()
     let environment = FakeEnvironment()
     let capture = CaptureCoordinator(
@@ -110,7 +111,10 @@ final class FakeEnvironment: WorkspaceMonitor, PowerActivityController, Schedule
     let event = WorkspaceEvent.didDeactivateApplication(environment.frontmostApplication, changeCount: board.changeCount)
     environment.frontmostApplication = .application(bundleID: "com.apple.Passwords", displayName: "Passwords")
     board.copy([["public.utf8-plain-text": Data("excluded".utf8)]])
+    let passwordEvent = WorkspaceEvent.didDeactivateApplication(environment.frontmostApplication, changeCount: board.changeCount)
+    if switchedAgain { environment.frontmostApplication = .application(bundleID: "org.editor", displayName: "Editor") }
     await environment.observation?(event)
+    if switchedAgain { await environment.observation?(passwordEvent) }
     await capture.pollNow()
     #expect(board.requested.isEmpty)
     await capture.stop()

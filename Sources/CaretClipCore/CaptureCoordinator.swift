@@ -67,8 +67,8 @@ public final class CaptureCoordinator {
         let wasRunning = running
         switch event {
         case let .didDeactivateApplication(source, version):
-            let count = pipeline.changeCount
-            await poll(source: count == version ? source : workspace.frontmostApplication, matching: count)
+            // A newer copy may belong to another deactivation already queued behind this one.
+            await poll(source: source, matching: version)
             return
         case .screenSleep: screenAwake = false
         case .screenWake: screenAwake = true
