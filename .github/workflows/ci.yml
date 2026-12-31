@@ -12,6 +12,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Install development tools
         run: brew install swiftlint swiftformat xcodegen
       - name: Select Xcode 16.4
@@ -34,9 +36,7 @@ jobs:
           ' "$RUNNER_TEMP/bench.json"
       - name: Verify development app
         run: ./Scripts/package-dev-app.sh
-      - name: Build unsigned release shell
-        run: |
-          xcodegen generate --spec App/project.yml
-          xcodebuild -project App/CaretClip.xcodeproj -scheme CaretClip \
-            -configuration Release -destination 'generic/platform=macOS' \
-            CODE_SIGNING_ALLOWED=NO build
+      - name: Archive and verify the Universal release (dry run)
+        env:
+          SIGNING_MODE: adhoc
+        run: ./Scripts/release-archive.sh "$RUNNER_TEMP/release"

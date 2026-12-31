@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    outputs:
+      release_ref: ${{ steps.version.outputs.ref }}
+      artifact: CaretClip-universal-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Match the release tag to the app version
+        id: version
+        run: |
+          version=$(awk '$1 == "MARKETING_VERSION" { print $3 }' Config/AppIdentity.xcconfig)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "refs/tags/v$version" ]]; then
+            echo "Expected tag v$version" >&2
+            exit 1
+          fi
+          echo "ref=refs/tags/v$version" >> "$GITHUB_OUTPUT"
+      - name: Install XcodeGen and select Xcode 16.4
+        run: |
+          brew install xcodegen
+          sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Test all SwiftPM targets
+        run: swift test
+      - name: Archive and verify the Universal release
+        env:
+          SIGNING_MODE: adhoc
+        run: ./Scripts/release-archive.sh "$RUNNER_TEMP/release"
+      - name: Record benchmarks
+        run: |
+          swift run -c release CaretClipBench --format markdown > "$RUNNER_TEMP/release/CaretClipBench.md"
+          cat "$RUNNER_TEMP/release/CaretClipBench.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CaretClip-universal-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/release/CaretClip-*-universal.dmg
+            ${{ runner.temp }}/release/CaretClip-*-universal.zip
+            ${{ runner.temp }}/release/SHA256SUMS.txt
+            ${{ runner.temp }}/release/Casks/caretclip.rb
+            ${{ runner.temp }}/release/CaretClipBench.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted &&
+      github.repository == 'superhuangzy/caretclip' && github.ref == needs.build.outputs.release_ref
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    runs-on: ubuntu-latest
+    outputs:
+      tap_enabled: ${{ steps.tap.outputs.enabled }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+      - name: Publish the verified archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          name="CaretClip-${GITHUB_REF_NAME#v}-universal"
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            if [[ "$draft" == true ]]; then
+              echo "Review the existing draft for $GITHUB_REF_NAME before retrying." >&2
+              exit 1
+            fi
+            gh release download "$GITHUB_REF_NAME" --dir published \
+              --pattern "$name.dmg" --pattern "$name.zip" --pattern SHA256SUMS.txt
+            cd published
+            sha256sum --check SHA256SUMS.txt
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" "$name.dmg" "$name.zip" SHA256SUMS.txt \
+            --verify-tag --title "CaretClip $GITHUB_REF_NAME" \
+            --generate-notes --notes-file - <<'NOTES'
+          CaretClip uses an ad-hoc signature. Drag the app to Applications and try opening it.
+          If macOS 15 Sequoia blocks this build and you trust its source, choose **System Settings → Privacy & Security → Open Anyway**.
+          After an update, use **CaretClip → Settings → General** to reset and grant Accessibility access again if needed.
+
+          CaretClip 使用本地签名。拖到「应用程序」并尝试打开。若 macOS 15 Sequoia 拦截且已确认来源可信，请前往「系统设置 → 隐私与安全性 → 仍要打开」。
+          更新后若自动粘贴失效，请在 CaretClip「设置 → 通用」中重置并重新授予辅助功能权限。
+          NOTES
+      - name: Check whether the tap is configured
+        id: tap
+        env:
+          ENABLED: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        run: echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
+
+  tap:
+    needs: publish
+    if: needs.publish.outputs.tap_enabled == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Render from the published ZIP, including on reruns
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="CaretClip-${GITHUB_REF_NAME#v}-universal.zip"
+          gh release download "$GITHUB_REF_NAME" --pattern "$zip" --pattern SHA256SUMS.txt
+          sha256sum --check --ignore-missing SHA256SUMS.txt
+          ./Scripts/render-cask.sh "$zip" > caretclip.rb
+          ruby -c caretclip.rb
+      - uses: actions/checkout@v5
+        with:
+          repository: superhuangzy/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - name: Update the Cask
+        run: ./Scripts/update-homebrew-tap.sh caretclip.rb tap
