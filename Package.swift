@@ -32,7 +32,7 @@ let package = Package(
         ),
         .executableTarget(name: "CaretClipDev", dependencies: ["CaretClipApp"]),
         .executableTarget(name: "CaretClipBench", dependencies: ["CaretClipCore"]),
-        .testTarget(name: "CaretClipCoreTests", dependencies: ["CaretClipCore"]),
+        .testTarget(name: "CaretClipCoreTests", dependencies: ["CaretClipCore", "CaretClipBench"]),
         .testTarget(name: "CaretClipAppTests", dependencies: ["CaretClipApp"]),
     ],
     swiftLanguageModes: [.v6]

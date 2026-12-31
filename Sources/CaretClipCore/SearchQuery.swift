@@ -36,8 +36,15 @@ struct SearchQuery: Sendable {
         }
 
         func deepMatch(in body: String, path: Bool) -> SearchScore? {
-            guard let range = body.range(of: original, options: [.caseInsensitive, .literal]) else { return nil }
-            let position = body.utf8.distance(from: body.startIndex, to: range.lowerBound)
+            let position: Int
+            if original.unicodeScalars.contains(where: \.properties.isCased) {
+                guard let range = body.range(of: original, options: [.caseInsensitive, .literal]) else { return nil }
+                position = body.utf8.distance(from: body.startIndex, to: range.lowerBound)
+            } else {
+                // Uncased terms need no Unicode case folding across thousands of file paths.
+                guard let range = Data(body.utf8).range(of: Data(text)) else { return nil }
+                position = range.lowerBound
+            }
             return SearchScore(path ? .path : .exact, tier: path ? 1 : 6,
                                position: position, length: body.utf8.count, size: text.count)
         }
