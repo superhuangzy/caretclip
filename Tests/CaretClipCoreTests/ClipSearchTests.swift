@@ -3,6 +3,24 @@ import Foundation
 import Testing
 
 extension ClipStoreTests {
+    @Test(arguments: [550, 70000])
+    func deepSearchFindsTextAfterNULAndKeepsOriginalBytes(length: Int) async throws {
+        let store = try open()
+        let clip = capture(.plainText(String(repeating: "x", count: length) + "\0needle keep"))
+        try await store.save(clip)
+        try await store.warmSearch()
+        for query in ["needle", "needle 编辑"] {
+            var ids: [UUID] = []
+            for try await page in store.search(query) { ids = page.hits.map(\.id) }
+            #expect(ids == [clip.clip.id])
+        }
+        #expect(try await store.load(clip.clip.id)?.payload.components == clip.payload.components)
+        try await store.delete(clip.clip.id)
+        try await store.database.write { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+        }
+    }
+
     @Test func deepPathsRequireEveryTermAcrossChineseMixedCaseAndAccentedPinyin() async throws {
         let store = try open()
         func files(_ folder: String) -> CapturedClip {

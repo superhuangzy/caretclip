@@ -68,16 +68,6 @@ public struct Clip: Sendable, Identifiable, Equatable {
     public let totalPayloadBytes: Int64
     public let imageMetadata: ImageMetadata?
     public let fileSnapshots: [FileSnapshot]
-
-    public mutating func recordCopy(at date: Date) {
-        copyCount += 1
-        lastActivityAt = date
-    }
-
-    public mutating func recordPaste(at date: Date, moveToTop: Bool = true) {
-        pasteCount += 1
-        if moveToTop { lastActivityAt = date }
-    }
 }
 
 public struct CapturedClip: Sendable, Equatable {

@@ -95,11 +95,18 @@ public extension ClipStore {
         let components = capture.payload.components.map(StoredComponent.init)
         let fault = casFault
         casFault = nil
+        var writtenText: String?
         for part in components where part.path != nil {
             try fault?(.beforeWrite)
-            try part.writeBlob(in: dataDirectory, at: clock.now)
+            if try part.writeBlob(in: dataDirectory, at: clock.now), part.component.role == .plainText {
+                writtenText = part.path
+            }
         }
         let (saved, inserted, row) = try database.write { db in
+            if let writtenText, try Int.fetchOne(db, sql: "SELECT 1 FROM clip_payloads WHERE blob_rel_path = ? LIMIT 1", arguments: [writtenText]) != nil {
+                // A re-capture restored an original shared with older rows that lacked its FTS tokens.
+                try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')")
+            }
             let update = try db.cachedStatement(sql: """
             UPDATE clips SET copy_count = copy_count + 1, last_activity_at = ?
             WHERE content_fingerprint = ? RETURNING *

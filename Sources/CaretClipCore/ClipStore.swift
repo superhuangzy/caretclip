@@ -54,9 +54,24 @@ public actor ClipStore {
         try Self.prepareDirectory(thumbnailDirectory)
         var configuration = Configuration()
         configuration.prepareDatabase { db in
+            db.add(function: DatabaseFunction("search_bytes", argumentCount: 1, pure: true) { values in
+                guard var bytes = Data.fromDatabaseValue(values[0]) else { return nil }
+                // FTS5 and its external content reader must see the same length-preserving projection.
+                if bytes.contains(0) {
+                    bytes.withUnsafeMutableBytes { buffer in
+                        for index in buffer.indices where buffer[index] == 0 { buffer[index] = 32 }
+                    }
+                }
+                return bytes
+            })
             db.add(function: DatabaseFunction("read_blob", argumentCount: 1) { values in
                 guard let path = String.fromDatabaseValue(values[0]) else { return nil }
-                return try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
+                do {
+                    return try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
+                } catch CocoaError.fileReadNoSuchFile {
+                    // A surviving shared reference may have no tokens while its original is missing.
+                    return Data()
+                }
             })
             if !db.configuration.readonly {
                 try db.execute(sql: "PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
@@ -157,6 +172,16 @@ public actor ClipStore {
                     }
                 }
             }
+        }
+        migrator.registerMigration("searchPastNUL") { db in
+            try db.execute(sql: """
+            DROP VIEW clip_search;
+            CREATE VIEW clip_search AS
+                SELECT c.row_id, CAST(search_bytes(coalesce(p.inline_data, read_blob(p.blob_rel_path))) AS TEXT) AS body
+                FROM clips c JOIN clip_payloads p ON p.clip_id = c.id
+                WHERE p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList');
+            INSERT INTO clips_fts(clips_fts) VALUES ('rebuild');
+            """)
         }
         try migrator.migrate(database)
     }

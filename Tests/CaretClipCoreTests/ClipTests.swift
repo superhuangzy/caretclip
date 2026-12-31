@@ -2,28 +2,6 @@ import CaretClipCore
 import Foundation
 import Testing
 
-@Test func repeatedCopyAndReuseKeepPinAndFirstCopy() {
-    let initial = Date(timeIntervalSince1970: 100)
-    let pin = initial.addingTimeInterval(1)
-    let repeated = pin.addingTimeInterval(1)
-    let paste = repeated.addingTimeInterval(1)
-    let capture = CapturedClip(payload: .plainText("Hello"), source: .unknown, copiedAt: initial)
-    var clip = capture.clip
-    clip.pinnedAt = pin
-    clip.recordCopy(at: repeated)
-    clip.recordPaste(at: paste, moveToTop: false)
-    #expect(clip.id == capture.clip.id)
-    #expect(clip.firstCopiedAt == initial)
-    #expect(clip.pinnedAt == pin)
-    #expect(clip.copyCount == 2)
-    #expect(clip.pasteCount == 1)
-    #expect(clip.lastActivityAt == repeated)
-    clip.recordPaste(at: paste)
-    #expect(clip.lastActivityAt == paste)
-    #expect(clip.pinnedAt == pin)
-    #expect(clip.pasteCount == 2)
-}
-
 @Test func fingerprintUsesKindAndOrderedComponentLengths() {
     let text = ClipPayload.plainText("abc")
     let rich = ClipPayload.richText(plainText: "abc", rtf: Data("d".utf8), html: nil)

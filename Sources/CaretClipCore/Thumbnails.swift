@@ -52,7 +52,11 @@ extension ClipStore {
     public func clearThumbnails() throws {
         thumbnailGeneration += 1
         thumbnails.removeAllObjects()
-        for url in try thumbnailFiles() { try unlinkIfPresent(url) }
+        var cleanup = ErasureCleanup()
+        for url in try thumbnailFiles() {
+            cleanup.attempt { try unlinkIfPresent(url) }
+        }
+        if let failure = cleanup.failure { throw failure }
     }
 
     private static func downsample(_ url: URL) throws -> Data {

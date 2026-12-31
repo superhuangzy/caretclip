@@ -143,6 +143,17 @@ final class ClipStoreTests {
         #expect(merged.lastActivityAt == clock.now)
         let pinned = try await store.recent()
         #expect(pinned.map(\.id) == [second.id, first.id])
+        clock.now.addTimeInterval(1)
+        try await store.recordPaste(first.id, moveToTop: false)
+        let reused = try #require(try await store.load(first.id)?.clip)
+        #expect(reused.pasteCount == 1)
+        #expect(reused.lastActivityAt == merged.lastActivityAt)
+        #expect(reused.pinnedAt == merged.pinnedAt)
+        try await store.recordPaste(first.id)
+        let promoted = try #require(try await store.load(first.id)?.clip)
+        #expect(promoted.pasteCount == 2)
+        #expect(promoted.lastActivityAt == clock.now)
+        #expect(promoted.pinnedAt == merged.pinnedAt)
         try await store.setPinned(false, for: first.id)
         try await store.setPinned(false, for: second.id)
         clock.now.addTimeInterval(1)
@@ -206,6 +217,71 @@ final class ClipStoreTests {
                 #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM \(table)") == 0)
             }
         }
+    }
+
+    @Test(arguments: ["delete", "automatic", "all"])
+    func missingExternalTextDoesNotPreventErasure(operation: String) async throws {
+        let store = try open()
+        let kept = try await store.save(capture(.plainText(String(repeating: "k", count: 600) + "surviving")))
+        try await store.setPinned(true, for: kept.id)
+        let lost = try await store.save(capture(.plainText(String(repeating: "x", count: 70000) + "forgotten")))
+        let files = try #require(FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL])
+        try FileManager.default.removeItem(at: #require(files.first { $0.pathExtension == "txt" }))
+        try await store.warmSearch()
+        switch operation {
+        case "automatic":
+            try await store.save(capture(.plainText("latest")))
+            #expect(try await store.applyRetention(RetentionPolicy(countLimit: 1)) == 1)
+        case "all": try await store.clear(.all)
+        default: try await store.delete(lost.id)
+        }
+        #expect(try await store.load(lost.id) == nil)
+        var ids: [UUID] = []
+        for try await page in store.search("surviving") { ids = page.hits.map(\.id) }
+        #expect(ids == (operation == "all" ? [] : [kept.id]))
+        try await store.save(capture(.plainText("new row")))
+        try await store.database.write { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+        }
+    }
+
+    @Test func missingSharedOriginalCanBeErasedAndRestoredByRecapture() async throws {
+        let store = try open()
+        let text = String(repeating: "x", count: 70000) + "restored"
+        let plain = try await store.save(capture(.plainText(text)))
+        let rich = capture(.richText(plainText: text, rtf: nil, html: nil))
+        try await store.save(rich)
+        let files = try #require(FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL])
+        try FileManager.default.removeItem(at: #require(files.first { $0.pathExtension == "txt" }))
+        try await store.delete(plain.id)
+        try await store.save(rich)
+        var ids: [UUID] = []
+        for try await page in store.search("restored") { ids = page.hits.map(\.id) }
+        #expect(ids == [rich.clip.id])
+        #expect(try await store.load(rich.clip.id)?.payload == rich.payload)
+    }
+
+    @Test func clearingReportsThumbnailFailureAfterErasingAllOriginalsAndTruncatingWAL() async throws {
+        let store = try open()
+        let manager = FileManager.default
+        let original = try image(width: 40)
+        try await store.save(original)
+        let thumb = try #require(manager.contentsOfDirectory(at: thumbs, includingPropertiesForKeys: nil).first)
+        try manager.removeItem(at: thumb)
+        try manager.createDirectory(at: thumb, withIntermediateDirectories: false)
+        try await store.save(image(width: 60))
+
+        await #expect(throws: POSIXError.self) { try await store.clear(.all) }
+        #expect(try await store.recent().isEmpty)
+        let files = try #require(manager.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL])
+        #expect(files.allSatisfy { $0.pathExtension != "png" })
+        let wal = data.appending(component: "db.sqlite-wal")
+        #expect(try wal.resourceValues(forKeys: [.fileSizeKey]).fileSize == 0)
+
+        try manager.removeItem(at: thumb)
+        try await store.save(original)
+        try await store.collectGarbage()
+        #expect(try await store.load(original.clip.id) == original)
     }
 
     @Test func timeWindowsUseLastActivityAndOrdinaryClearsAlwaysKeepPinnedClips() async throws {

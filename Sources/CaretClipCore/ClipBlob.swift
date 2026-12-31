@@ -33,14 +33,15 @@ struct StoredComponent {
         return directory.appending(path: path)
     }
 
-    func writeBlob(in directory: URL, at date: Date) throws {
-        guard let path else { return }
+    func writeBlob(in directory: URL, at date: Date) throws -> Bool {
+        guard let path else { return false }
         let url = try Self.url(path, in: directory)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        guard !FileManager.default.fileExists(atPath: url.path) else { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Foundation writes to a sibling temporary file and atomically renames it.
         try component.data.write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        return true
     }
 
     func insert(into db: Database, clipID: UUID) throws {
