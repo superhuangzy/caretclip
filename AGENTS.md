@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues (`superhuangzy/cvs`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked in GitHub Issues (`superhuangzy/caretclip`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
