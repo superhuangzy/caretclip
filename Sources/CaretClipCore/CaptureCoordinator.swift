@@ -108,6 +108,8 @@ public final class CaptureCoordinator {
         let application = source ?? workspace.frontmostApplication
         let previous = pendingPoll
         let poll = Task {
+            let interval = ClipInterval.capture.begin()
+            defer { interval.end() }
             let capture = await pipeline.pollNow(source: application)
             await synchronizeState()
             // Panel opens and shutdown both need the last capture committed.
