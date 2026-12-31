@@ -3,6 +3,28 @@ import Foundation
 import Testing
 
 extension ClipStoreTests {
+    @Test func deepPathsRequireEveryTermAcrossChineseMixedCaseAndAccentedPinyin() async throws {
+        let store = try open()
+        func files(_ folder: String) -> CapturedClip {
+            let name = "招商银行.txt"
+            return capture(.fileList([
+                FileSnapshot(path: "/drafts/notes.txt", displayName: "notes.txt", isDirectory: false, utTypeIdentifier: "public.text"),
+                FileSnapshot(path: "/\(folder)/\(name)", displayName: name, isDirectory: false, utTypeIdentifier: "public.text"),
+            ]))
+        }
+        let match = try await store.save(files("离线校验/ReView"))
+        try await store.save(files("离线校验/Drafts"))
+        try await store.save(files("离线备份/Review"))
+        try await store.warmSearch()
+        for input in ["zhāoshāng REVIEW 离线校验", "离线校验 review ZSYH"] {
+            var pages: [ClipSearchResults] = []
+            for try await page in store.search(input) { pages.append(page) }
+            #expect(pages.first?.hits.isEmpty == true)
+            #expect(pages.last?.hits.map(\.id) == [match.id])
+            #expect(pages.last?.hits.first?.channel == .path)
+        }
+    }
+
     @Test func deepExactMatchPromotesAnExistingSourceHitWithoutDoubleCounting() async throws {
         let store = try open()
         let source = ClipSource.application(bundleID: "org.app", displayName: "Mark")

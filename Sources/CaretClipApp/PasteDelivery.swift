@@ -8,20 +8,21 @@ struct SystemKeyboardLayoutKeyCodeResolver: KeyboardLayoutKeyCodeResolver {
     }
 
     @MainActor
-    func keyCode(for character: Character) -> CGKeyCode? {
-        if let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(), let key = keyCode(for: character, layout: current) { return key }
+    func keyCode(for character: Character, command: Bool = true) -> CGKeyCode? {
+        if let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+           let key = keyCode(for: character, layout: current, command: command) { return key }
         guard let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
-        return keyCode(for: character, layout: ascii)
+        return keyCode(for: character, layout: ascii, command: command)
     }
 
-    private func keyCode(for character: Character, layout: TISInputSource) -> CGKeyCode? {
+    private func keyCode(for character: Character, layout: TISInputSource, command: Bool) -> CGKeyCode? {
         guard let raw = TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
         let keyboard = UInt32(LMGetKbdType())
         return data.withUnsafeBytes { bytes in
             guard let table = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
             // Dvorak – QWERTY ⌘ changes its layout while Command is held.
-            for modifiers in [UInt32(cmdKey >> 8), 0] {
+            for modifiers in command ? [UInt32(cmdKey >> 8), 0] : [0] {
                 for code in CGKeyCode(0) ..< 128 {
                     var state: UInt32 = 0
                     var result: UniChar = 0

@@ -111,6 +111,7 @@ final class AppContainer {
         warmup?.cancel()
         await capture.stop()
         await pendingEvent?.value
+        await onPanelEffect?(panel.isVisible ? .dismiss : .handled)
         await warmup?.value
         try await store.close()
     }
@@ -183,6 +184,10 @@ final class AppContainer {
         sendPanelEvent(.show)
     }
 
+    func stopWatchingCycle() {
+        shortcuts.stopWatching()
+    }
+
     /// A second press or release may arrive while the first press is still polling or placing the panel.
     func sendPanelEvent(_ event: PanelEvent) {
         guard !stopped else { return }
@@ -195,7 +200,10 @@ final class AppContainer {
     }
 
     private func handlePanelEvent(_ event: PanelEvent) async {
-        if !panel.isVisible, event != .modifiersReleased {
+        let opening = !panel.isVisible && event != .modifiersReleased
+        let interval = opening ? ClipInterval.panelOpen.begin() : nil
+        defer { interval?.end() }
+        if opening {
             refreshAccess()
             await capture.pollNow()
             guard !stopped else { return }
