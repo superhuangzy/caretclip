@@ -33,6 +33,9 @@ plutil -replace CFBundleIdentifier -string "$bundle_id$suffix" "$plist"
 plutil -replace CFBundleShortVersionString -string "$version" "$plist"
 plutil -replace CFBundleVersion -string "$build" "$plist"
 plutil -replace LSMinimumSystemVersion -string "$minimum" "$plist"
+swift Scripts/GenerateIcons.swift "$stage/AppIcon-Dev.iconset"
+iconutil --convert icns "$stage/AppIcon-Dev.iconset" --output "$resources/AppIcon-Dev.icns"
+plutil -insert CFBundleIconFile -string AppIcon-Dev.icns "$plist"
 
 for bundle in "$bin"/*.bundle; do
     cp -R "$bundle" "$resources/"

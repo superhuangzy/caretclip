@@ -27,7 +27,8 @@ let package = Package(
         ),
         .target(
             name: "CaretClipApp",
-            dependencies: ["CaretClipCore", usesCLT ? "KeyboardShortcutsCLT" : "KeyboardShortcuts"]
+            dependencies: ["CaretClipCore", usesCLT ? "KeyboardShortcutsCLT" : "KeyboardShortcuts"],
+            resources: [.process("Resources")]
         ),
         .executableTarget(name: "CaretClipDev", dependencies: ["CaretClipApp"]),
         .executableTarget(name: "CaretClipBench", dependencies: ["CaretClipCore"]),

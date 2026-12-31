@@ -7,6 +7,8 @@ import Testing
     let value = try PropertyListSerialization.propertyList(from: data, format: nil)
     let info = try #require(value as? [String: Any])
     #expect(info["LSUIElement"] as? Bool == true)
+    #expect(info["CFBundleDevelopmentRegion"] as? String == "en")
+    #expect(info["CFBundleLocalizations"] as? [String] == ["en", "zh-Hans"])
     #expect(info["CFBundleIdentifier"] as? String == "$(PRODUCT_BUNDLE_IDENTIFIER)")
     #expect(info["CFBundleName"] as? String == "$(PRODUCT_NAME)")
     #expect(info["CFBundleDisplayName"] as? String == "$(PRODUCT_NAME)")

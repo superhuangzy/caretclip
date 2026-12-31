@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="slate" x2="0" y2="1">
+      <stop stop-color="#2C3A4E"/>
+      <stop offset="1" stop-color="#1B2432"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#D4E9FF" stop-opacity=".55"/>
+      <stop offset=".34" stop-color="#D4E9FF" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="shadow">
+      <stop stop-color="#060F20" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#060F20" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rear" x2=".3" y2="1">
+      <stop stop-color="#AAC9E8"/>
+      <stop offset="1" stop-color="#5C7C9D"/>
+    </linearGradient>
+    <linearGradient id="paper" x2=".25" y2="1">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E2EEFF"/>
+    </linearGradient>
+    <linearGradient id="clip" x2="0" y2="1">
+      <stop stop-color="#F5FAFF"/>
+      <stop offset=".55" stop-color="#D2E3F4"/>
+      <stop offset="1" stop-color="#ABC4DE"/>
+    </linearGradient>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#0A84FF"/>
+    </linearGradient>
+    <linearGradient id="amber" x2="0" y2="1">
+      <stop stop-color="#FFCB5B"/>
+      <stop offset="1" stop-color="#FF921B"/>
+    </linearGradient>
+    <path id="plate" d="M388 100H636C738 100 792 100 841 135C865 151 883 169 899 200C924 247 924 296 924 388V636C924 728 924 777 899 824C883 855 865 873 841 889C792 924 738 924 636 924H388C286 924 232 924 183 889C159 873 141 855 125 824C100 777 100 728 100 636V388C100 296 100 247 125 200C141 169 159 151 183 135C232 100 286 100 388 100Z"/>
+    <g id="details" stroke="#9AB3CE" stroke-width="24" stroke-linecap="round">
+      <path d="M401 484H451M605 484H683M401 551H451M605 551H655M401 618H451M605 618H683"/>
+    </g>
+    <g id="badge" transform="translate(0 22)">
+      <rect x="556" y="703" width="388" height="209" rx="65" fill="#0E1D33" fill-opacity=".28"/>
+      <rect x="556" y="682" width="388" height="209" rx="65" fill="url(#amber)" stroke="#FFD586" stroke-width="6"/>
+      <g fill="#34200A" fill-rule="evenodd">
+        <path d="M613 733H656C727 733 727 840 656 840H613ZM642 758V815H655C687 815 687 758 655 758Z"/>
+        <path d="M723 733H795V757H751V774H792V797H751V816H795V840H723Z"/>
+        <path d="M803 733H834L853 804L872 733H903L868 840H838Z"/>
+      </g>
+    </g>
+  </defs>
+
+  <ellipse cx="512" cy="901" rx="441" ry="76" fill="url(#shadow)"/>
+  <use xlink:href="#plate" transform="translate(0 7)" fill="#101C2B" fill-opacity=".3"/>
+  <use xlink:href="#plate" fill="url(#slate)"/>
+  <use xlink:href="#plate" transform="translate(4 4) scale(.9922)" fill="none" stroke="url(#edge)" stroke-width="6"/>
+
+  <g transform="rotate(-10 492 502)">
+    <rect x="261" y="228" width="445" height="531" rx="80" fill="url(#rear)" fill-opacity=".78" stroke="#E1F1FF" stroke-opacity=".62" stroke-width="6"/>
+  </g>
+  <rect x="305" y="311" width="449" height="525" rx="76" fill="#0D1728" fill-opacity=".37"/>
+  <rect x="305" y="289" width="449" height="524" rx="76" fill="url(#paper)" fill-opacity=".95" stroke="#FFFFFF" stroke-opacity=".9" stroke-width="7"/>
+  <rect x="407" y="278" width="245" height="94" rx="32" fill="#506887" fill-opacity=".2"/>
+  <path d="M413 293Q413 260 446 260H475C487 188 572 188 584 260H613Q646 260 646 293V323Q646 355 614 355H445Q413 355 413 323Z" fill="url(#clip)" stroke="#EFF7FF" stroke-width="6"/>
+  <circle cx="529.5" cy="263" r="20" fill="#3A516A" stroke="#FFFFFF" stroke-opacity=".66" stroke-width="5"/>
+
+  <use xlink:href="#details"/>
+  <path d="M475 427Q510 427 529 448Q548 427 583 427M529 448V662M475 684Q510 684 529 662Q548 684 583 684" fill="none" stroke="url(#blue)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
