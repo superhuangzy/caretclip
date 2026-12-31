@@ -45,3 +45,21 @@ _Avoid_: Privacy Mode, Mute, Disabled
 **App Exclusion**:
 由默认预设或用户维护的本地应用忽略规则，命中该规则的应用产生的复制不会被采集为 **Clip**。
 _Avoid_: Blacklist, Blocked App, Ignored App
+
+## 弹层与粘贴链路
+
+**Quick Panel**:
+在文本光标或降级锚点处瞬时唤起的非激活剪贴板历史面板，用于检索、预览并选定 **Clip**，失焦或完成操作后即刻收起。
+_Avoid_: Popup, Popover, Overlay, FloatingWindow, QuickMenu
+
+**Placement Anchor**:
+决定 **Quick Panel** 唤起位置的确定性屏幕几何参照，按精确文本光标、紧凑单行输入控件、鼠标指针与活动窗口或屏幕中心四级降级解析。
+_Avoid_: PopupPosition, CaretPoint, AnchorPoint, WindowOrigin
+
+**Paste Action**:
+用户在 **Quick Panel** 中选定一条 **Clip** 后触发的输出语义，区分为原样粘贴、去格式纯文本粘贴与仅写回剪贴板三种。
+_Avoid_: Action, Mode, PasteMode, OutputMode
+
+**Accessibility Access**:
+系统授予本应用的辅助功能与事件投递能力状态，仅决定 **Quick Panel** 的文本光标定位与自动粘贴是否可用，与 **Capture State** 相互独立。
+_Avoid_: PermissionFlag, AutomationPermission, CaptureAccess
