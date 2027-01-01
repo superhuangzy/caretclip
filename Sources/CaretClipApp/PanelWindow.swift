@@ -82,6 +82,7 @@ extension PasteOutcome {
     var panelMessage: String? {
         switch self {
         case .allFilesMissing: return L10n.string("panel.missingFiles")
+        case .clipboardChanged: return L10n.string("panel.clipboardChanged")
         case .busy: return nil
         case let .copied(skipped, hint):
             let files = skipped > 0 ? L10n.string("panel.skippedFiles", skipped) : nil

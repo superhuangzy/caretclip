@@ -19,11 +19,13 @@ private final class FakeDelivery: KeyboardLayoutKeyCodeResolver, PasteEventPoste
         return keyCode
     }
 
-    func postPaste(keyCode: CGKeyCode) async throws {
+    func postPaste(keyCode: CGKeyCode, ifCurrent: @Sendable () -> Bool) async throws -> Bool {
         #expect(dismissed)
         await delayPost?()
         if denyPost { throw CocoaError(.userCancelled) }
+        guard ifCurrent() else { return false }
         posted.append(keyCode)
+        return true
     }
 }
 
@@ -179,6 +181,16 @@ extension PasteCoordinatorTests {
 }
 
 extension PasteCoordinatorTests {
+    @Test func interveningCopyCancelsDeliveryAndPreservesNewClipboard() async throws {
+        delivery.delayPost = { [board = delivery.board] in
+            board.copy([["public.utf8-plain-text": Data("later".utf8)]])
+        }
+        let outcome = try await perform(.original, rich)
+        #expect(delivery.posted.isEmpty)
+        #expect(outcome == .clipboardChanged)
+        #expect(await pipeline.pollNow()?.payload == .plainText("later"))
+    }
+
     @Test func overlappingAndCancelledActionsCannotReplaceAnInFlightPaste() async throws {
         let (posted, signal) = AsyncStream<Void>.makeStream()
         let (release, gate) = AsyncStream<Void>.makeStream()

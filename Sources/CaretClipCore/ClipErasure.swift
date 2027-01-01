@@ -41,6 +41,16 @@ public extension ClipStore {
         try erase([id])
     }
 
+    /// The pin check and deletion share one uninterrupted turn of the store actor.
+    internal func deleteIfUnpinned(_ id: UUID) throws -> Bool {
+        let pinned = try database.read { db in
+            try Bool.fetchOne(db, sql: "SELECT pinned_at IS NOT NULL FROM clips WHERE id = ?", arguments: [id])
+        }
+        guard pinned != true else { return false }
+        try delete(id)
+        return true
+    }
+
     func previewClear(_ scope: ClearScope) throws -> ClearPreview {
         let now = clock.now
         return try database.writeWithoutTransaction { db in

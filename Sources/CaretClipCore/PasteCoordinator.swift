@@ -1,7 +1,7 @@
 import Foundation
 
 public enum PasteOutcome: Sendable, Equatable {
-    case busy, allFilesMissing
+    case busy, allFilesMissing, clipboardChanged
     case pasted(skippedFiles: Int)
     case copied(skippedFiles: Int, showPasteHint: Bool)
 }
@@ -51,15 +51,17 @@ public final class PasteCoordinator {
         let wantsPaste = action != .copyOnly && (defaultPaste == .autoPaste || forcePaste)
         let allowed = wantsPaste && accessibility.axTrusted && accessibility.postEventAccess
         let keyCode = allowed ? resolver.pasteKeyCode() : nil
-        try await pipeline.write(payload, source: clip.clip.source)
+        let version = try await pipeline.write(payload, source: clip.clip.source)
         dismiss()
+        let isCurrent: @Sendable () -> Bool = { [pipeline] in pipeline.changeCount == version }
+        guard isCurrent() else { return .clipboardChanged }
         let copied = PasteOutcome.copied(skippedFiles: skipped, showPasteHint: wantsPaste)
         guard let keyCode, !Task.isCancelled else { return copied }
         do {
-            try await poster.postPaste(keyCode: keyCode)
+            guard try await poster.postPaste(keyCode: keyCode, ifCurrent: isCurrent) else { return .clipboardChanged }
             return .pasted(skippedFiles: skipped)
         } catch {
-            return copied
+            return isCurrent() ? copied : .clipboardChanged
         }
     }
 }

@@ -14,7 +14,10 @@ struct DeniedAccess: AccessibilityProbe {
 }
 
 private struct NoPosting: PasteEventPoster {
-    func postPaste(keyCode _: CGKeyCode) async throws { Issue.record("Unexpected paste event") }
+    func postPaste(keyCode _: CGKeyCode, ifCurrent _: @Sendable () -> Bool) async throws -> Bool {
+        Issue.record("Unexpected paste event")
+        return false
+    }
 }
 
 @MainActor

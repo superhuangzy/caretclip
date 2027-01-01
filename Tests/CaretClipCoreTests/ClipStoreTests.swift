@@ -245,6 +245,22 @@ final class ClipStoreTests {
         }
     }
 
+    @Test(arguments: [8, 70012])
+    func corruptedExternalTextIsRejectedAndRepairedOnRecapture(length: Int) async throws {
+        let store = try open()
+        let payload = ClipPayload.plainText(String(repeating: "a", count: 70000) + " tail-marker")
+        let original = try await store.save(capture(payload))
+        let files = try #require(FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL])
+        let file = try #require(files.first { $0.pathExtension == "txt" })
+        try Data(repeating: 98, count: length).write(to: file)
+        await #expect(throws: CocoaError(.fileReadCorruptFile)) { try await store.load(original.id) }
+        let repaired = try await store.save(capture(payload))
+        #expect(repaired.id == original.id && repaired.copyCount == 2)
+        let restored = try await store.load(original.id)
+        #expect(restored?.payload.plainText.utf8.count == payload.plainText.utf8.count)
+        #expect(restored?.payload.plainText.hasSuffix("tail-marker") == true)
+    }
+
     @Test func missingSharedOriginalCanBeErasedAndRestoredByRecapture() async throws {
         let store = try open()
         let text = String(repeating: "x", count: 70000) + "restored"

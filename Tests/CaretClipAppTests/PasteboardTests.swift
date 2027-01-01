@@ -7,6 +7,19 @@ struct TestClock: CaretClipCore.Clock {
     let now = Date(timeIntervalSince1970: 1234)
 }
 
+@MainActor @Test(arguments: [false, true])
+func pollBetweenClearAndWriteCapturesTheCompletedVersionOnce(writeObjects: Bool) async throws {
+    let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+    defer { board.releaseGlobally() }
+    let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
+    board.clearContents()
+    #expect(await pipeline.pollNow() == nil)
+    let written = writeObjects ? board.writeObjects(["ready" as NSString]) : board.setString("ready", forType: .string)
+    try #require(written)
+    #expect(await pipeline.pollNow()?.payload == .plainText("ready"))
+    #expect(await pipeline.pollNow() == nil)
+}
+
 @MainActor @Test func settingsCopiesOnlyRedactedTextAndNeverCreatesHistory() async throws {
     let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
     defer { board.releaseGlobally() }

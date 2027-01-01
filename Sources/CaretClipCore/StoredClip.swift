@@ -168,7 +168,11 @@ public extension ClipStore {
             var bytes: [String: Data] = [:]
             for part in try Row.fetchAll(db, sql: "SELECT * FROM clip_payloads WHERE clip_id = ?", arguments: [id]) {
                 if let path: String = part["blob_rel_path"] {
-                    bytes[part["role"]] = try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
+                    let data = try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
+                    guard data.count == part["byte_size"], StoredComponent.digest(data) == part["sha256"] else {
+                        throw CocoaError(.fileReadCorruptFile)
+                    }
+                    bytes[part["role"]] = data
                 } else {
                     bytes[part["role"]] = part["inline_data"]
                 }

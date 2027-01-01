@@ -238,7 +238,7 @@ extension QuickPanelTests {
         #expect(panel.pendingDeletion == nil)
         #expect(panel.isVisible)
         #expect(panel.handle(.delete) == .confirmDelete(pin))
-        #expect(panel.handle(.enter) == .delete(pin))
+        #expect(panel.handle(.enter) == .delete(pin, confirmed: true))
         #expect(panel.pendingDeletion == nil)
         #expect(panel.handle(.delete) == .confirmDelete(pin))
         panel.close()
@@ -327,6 +327,26 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test func deletionRechecksPinsBeforeLiveResultsCatchUp() async throws {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        let target = ordinary[0]
+        try await store.setPinned(true, for: target)
+        guard case let .delete(id, confirmed) = panel.handle(.delete) else {
+            Issue.record("Expected a deletion request")
+            return
+        }
+        try await panel.performDelete(id, confirmed: confirmed, store: store)
+        #expect(try await store.load(target)?.clip.pinnedAt != nil)
+        #expect(panel.pendingDeletion == target)
+        guard case let .delete(selected, accepted) = panel.handle(.enter) else {
+            Issue.record("Expected confirmation")
+            return
+        }
+        try await panel.performDelete(selected, confirmed: accepted, store: store)
+        #expect(try await store.load(target) == nil)
+    }
+
     @Test func pinAndDeleteTrackOneClipThroughReorderingAndProtectPinnedClips() async throws {
         panel.open()
         panel.apply(results, query: "", filter: .all)
