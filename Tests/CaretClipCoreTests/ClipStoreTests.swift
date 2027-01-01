@@ -219,19 +219,21 @@ final class ClipStoreTests {
         }
     }
 
-    @Test(arguments: ["delete", "automatic", "all"])
-    func missingExternalTextDoesNotPreventErasure(operation: String) async throws {
+    @Test(arguments: ["delete", "automatic", "all"], [true, false])
+    func damagedExternalTextDoesNotPreventErasure(operation: String, missing: Bool) async throws {
         let store = try open()
+        if operation == "automatic" { try await store.applyRetention(RetentionPolicy(countLimit: 1)) }
         let kept = try await store.save(capture(.plainText(String(repeating: "k", count: 600) + "surviving")))
         try await store.setPinned(true, for: kept.id)
         let lost = try await store.save(capture(.plainText(String(repeating: "x", count: 70000) + "forgotten")))
         let files = try #require(FileManager.default.enumerator(at: data, includingPropertiesForKeys: nil)?.allObjects as? [URL])
-        try FileManager.default.removeItem(at: #require(files.first { $0.pathExtension == "txt" }))
+        let file = try #require(files.first { $0.pathExtension == "txt" })
+        if missing { try FileManager.default.removeItem(at: file) }
+        else { try Data(repeating: 97, count: 70009).write(to: file) }
         try await store.warmSearch()
         switch operation {
         case "automatic":
             try await store.save(capture(.plainText("latest")))
-            #expect(try await store.applyRetention(RetentionPolicy(countLimit: 1)) == 1)
         case "all": try await store.clear(.all)
         default: try await store.delete(lost.id)
         }
@@ -491,6 +493,56 @@ final class ClipStoreTests {
         #expect(try await opened.recent().map(\.previewTitle) == ["z", "y"])
         try await opened.database.write { db in
             try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+        }
+    }
+
+    @Test func countEvictionCanCommitDuringAnOpenStorageSnapshot() async throws {
+        let store = try open()
+        try await store.applyRetention(RetentionPolicy(countLimit: 1))
+        let previous = try await store.save(capture(.plainText(String(repeating: "old", count: 200))))
+        let (snapshots, started) = AsyncStream<Void>.makeStream()
+        let saved = DispatchSemaphore(value: 0)
+        let reader = Task {
+            defer { started.finish() }
+            try await store.database.read { db in
+                let id = try UUID.fetchOne(db, sql: "SELECT id FROM clips")
+                started.yield(())
+                #expect(saved.wait(timeout: .now() + 3) == .success)
+                #expect(id == previous.id)
+                #expect(try UUID.fetchOne(db, sql: "SELECT id FROM clips") == id)
+            }
+        }
+        for await _ in snapshots {
+            defer { saved.signal() }
+            try await store.save(capture(.plainText("latest")))
+            break
+        }
+        try await reader.value
+        #expect(try await store.recent().map(\.previewTitle) == ["latest"])
+    }
+
+    @Test func automaticEvictionsKeepMergedPostingsConsistentThroughReopenAndManualDeletion() async throws {
+        let store = try open()
+        try await store.applyRetention(RetentionPolicy(countLimit: 48))
+        let body = String(repeating: "func loadHistory() { repository.readHistory() }\n", count: 85)
+        for index in 0 ..< 96 {
+            try await store.save(capture(.plainText(body + "marker-\(index)")))
+        }
+        try await store.close()
+        let reopened = try open()
+        try await reopened.warmSearch()
+        for query in ["marker-28", "marker-78"] {
+            var matches: [ClipMatch] = []
+            for try await page in reopened.search(query) { matches = page.hits }
+            #expect(matches.count == (query == "marker-78" ? 1 : 0))
+        }
+        let newest = try #require(try await reopened.recent(limit: 1).first)
+        try await reopened.delete(newest.id)
+        try await reopened.collectGarbage()
+        try await reopened.database.write { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 1)")
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM clips_fts WHERE clips_fts MATCH 'marker'") == 47)
+            #expect(try Int.fetchOne(db, sql: "SELECT v FROM clips_fts_config WHERE k = 'secure-delete'") == 1)
         }
     }
 

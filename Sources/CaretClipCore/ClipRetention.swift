@@ -10,6 +10,7 @@ public struct StorageUsage: Sendable, Equatable {
 public struct RetentionPreview: Sendable {
     public let policy: RetentionPolicy
     fileprivate let ids: [UUID]
+    fileprivate let deferIndexCompaction: Bool
     public var count: Int { ids.count }
 }
 
@@ -171,9 +172,11 @@ public extension ClipStore {
 
     func previewRetention(_ policy: RetentionPolicy) throws -> RetentionPreview {
         var ids = try candidates(for: policy)
+        var deferIndexCompaction = policy == retentionPolicy
         if let limit = policy.byteLimit, (ordinaryCount ?? 0) > 1 {
             let sqlite = try sqliteBytes()
             if try sqlite > availableSQLiteBytes(limit) {
+                deferIndexCompaction = false
                 var allocation = try storageAllocation(sqliteBytes: sqlite)
                 payloadUpperBound = allocation.ordinaryBlobs
                 if allocation.history > limit, allocation.pinned > 0 {
@@ -186,7 +189,7 @@ public extension ClipStore {
                 }
             }
         }
-        return RetentionPreview(policy: policy, ids: ids)
+        return RetentionPreview(policy: policy, ids: ids, deferIndexCompaction: deferIndexCompaction)
     }
 
     /// A row's share of SQLite space need not be recoverable: a shared page can stay allocated.
@@ -200,7 +203,7 @@ public extension ClipStore {
             defer { try? db.execute(sql: "PRAGMA cache_spill = \(spill)") }
             var bytes: Int64 = 0
             try db.inTransaction {
-                _ = try Self.deleteRows(ids, in: db, directory: directory)
+                _ = try Self.deleteRows(ids, in: db, directory: directory, deferIndexCompaction: false)
                 // Flush pending FTS5 segments into the transaction before measuring its surviving pages.
                 try db.inSavepoint { .commit }
                 guard let liveBytes = try Int64.fetchOne(db, sql: """
@@ -231,7 +234,7 @@ public extension ClipStore {
 
     private func apply(_ preview: RetentionPreview) throws {
         if !preview.ids.isEmpty {
-            try erase(preview.ids, automatic: true)
+            try erase(preview.ids, automatic: true, deferIndexCompaction: preview.deferIndexCompaction)
             if let limit = preview.policy.byteLimit {
                 // Count- and age-based deletions can also push the WAL over a tight budget.
                 let available = try availableSQLiteBytes(limit)
@@ -292,8 +295,16 @@ public extension ClipStore {
         try database.read { db in try StorageAllocation(db, sqliteBytes: sqliteBytes, indexWeights: &indexWeights) }
     }
 
-    func storageUsage() throws -> StorageUsage {
-        let allocation = try storageAllocation(sqliteBytes: sqliteBytes())
+    func storageUsage() async throws -> StorageUsage {
+        let revision = searchRevision
+        let sqlite = try sqliteBytes()
+        // The first mixed history can require measuring every FTS body. Let panel queries use the actor meanwhile.
+        let (allocation, weights) = try await database.read { [indexWeights] db in
+            var cache = indexWeights
+            let allocation = try StorageAllocation(db, sqliteBytes: sqlite, indexWeights: &cache)
+            return (allocation, cache)
+        }
+        if revision == searchRevision { indexWeights = weights }
         let thumbBytes = try thumbnailFiles().reduce(Int64(0)) { total, file in
             try total + Int64(file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }

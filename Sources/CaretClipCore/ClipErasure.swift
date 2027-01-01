@@ -79,6 +79,8 @@ public extension ClipStore {
     }
 
     func collectGarbage() throws {
+        // Merge the FTS deletion markers from automatic retention during the regular maintenance pass.
+        try database.write { db in try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('optimize')") }
         try reclaimPages()
         try applyRetention(retentionPolicy)
         try sweep(until: clock.now.addingTimeInterval(-600))
@@ -130,11 +132,11 @@ public extension ClipStore {
         if let failure = cleanup.failure { throw failure }
     }
 
-    internal func erase(_ ids: [UUID], automatic: Bool = false, clearing scope: ClearScope? = nil) throws {
+    internal func erase(_ ids: [UUID], automatic: Bool = false, deferIndexCompaction: Bool = false, clearing scope: ClearScope? = nil) throws {
         let removedAt = clock.now
         let directory = dataDirectory
         var cleanup = ErasureCleanup()
-        try database.barrierWriteWithoutTransaction { db in
+        func remove(_ db: Database) throws {
             var paths: Set<String> = []
             try db.inTransaction {
                 if scope == .all {
@@ -147,7 +149,7 @@ public extension ClipStore {
                     """)
                     return .commit
                 }
-                paths = try Self.deleteRows(ids, in: db, directory: directory)
+                paths = try Self.deleteRows(ids, in: db, directory: directory, deferIndexCompaction: deferIndexCompaction)
                 let referenced = try db.cachedStatement(sql: "SELECT 1 FROM clip_payloads WHERE blob_rel_path = ? LIMIT 1")
                 paths = try paths.filter { try Int.fetchOne(referenced, arguments: [$0]) == nil }
                 if automatic {
@@ -180,6 +182,9 @@ public extension ClipStore {
             cleanup.attempt { try db.execute(sql: "PRAGMA incremental_vacuum") }
             cleanup.attempt { _ = try db.checkpoint(.truncate) }
         }
+        // Only manual deletion unlinks files that an active WAL snapshot can still reference.
+        if automatic { try database.writeWithoutTransaction(remove) }
+        else { try database.barrierWriteWithoutTransaction(remove) }
         if scope == .all || scope == .history {
             cleanup.attempt { try sweep(until: .distantFuture) }
             if scope == .all { cleanup.attempt { try clearThumbnails() } }
@@ -188,7 +193,7 @@ public extension ClipStore {
     }
 
     /// Shared by the committed deletion and the rollback-only retention estimate.
-    internal static func deleteRows(_ ids: [UUID], in db: Database, directory: URL) throws -> Set<String> {
+    internal static func deleteRows(_ ids: [UUID], in db: Database, directory: URL, deferIndexCompaction: Bool) throws -> Set<String> {
         var paths: Set<String> = []
         let parts = try db.cachedStatement(sql: """
         SELECT p.blob_rel_path, p.role FROM clip_payloads p JOIN clips c ON c.id = p.clip_id
@@ -200,12 +205,16 @@ public extension ClipStore {
         for id in ids {
             for part in try Row.fetchAll(parts, arguments: [id]) {
                 let indexed = part[1] as String == "plainText"
-                if indexed { removedIndexedBody = true }
+                if indexed, !removedIndexedBody {
+                    // FTS5's in-place deletion on SQLite 3.43 needs a full index check. Use normal postings for
+                    // automatic eviction and restore the manual deletion mode in the same transaction.
+                    if deferIndexCompaction { try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('secure-delete', 0)") }
+                    removedIndexedBody = true
+                }
                 guard let path: String = part[0] else { continue }
                 paths.insert(path)
                 guard indexed else { continue }
-                let url = try StoredComponent.url(path, in: directory)
-                if !FileManager.default.fileExists(atPath: url.path) {
+                if try StoredComponent.indexedText(path, in: directory) == nil {
                     // FTS5 needs the original tokens to unindex a row. Rebuild once from the surviving rows.
                     try db.execute(sql: "DELETE FROM clip_payloads WHERE clip_id = ? AND role = 'plainText'", arguments: [id])
                     rebuild = true
@@ -213,17 +222,21 @@ public extension ClipStore {
             }
             try delete.execute(arguments: [id])
         }
-        if removedIndexedBody { try Self.repairIndex(db, rebuild: rebuild) }
+        if removedIndexedBody {
+            if deferIndexCompaction { try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('secure-delete', 1)") }
+            try repairIndex(db, rebuild: rebuild, deferIndexCompaction: deferIndexCompaction)
+        }
         return paths
     }
 
-    private static func repairIndex(_ db: Database, rebuild: Bool) throws {
+    private static func repairIndex(_ db: Database, rebuild: Bool, deferIndexCompaction: Bool) throws {
         // SQLite 3.43 secure-delete can leave malformed FTS segments, even when other documents survive.
         if try Int.fetchOne(db, sql: "SELECT 1 FROM clip_search LIMIT 1") == nil {
             try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('delete-all')")
             return
         }
         if !rebuild {
+            if deferIndexCompaction { return }
             do {
                 try db.execute(sql: "INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 0)")
                 return
