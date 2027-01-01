@@ -30,7 +30,7 @@ Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find
 
 **DMG** — Download `CaretClip-<version>-universal.dmg` and `SHA256SUMS.txt` from the same release. Run `shasum -a 256` on the DMG and compare its digest with the matching line. Drag CaretClip to Applications, eject the disk image and open the installed app. [GitHub Releases](https://github.com/superhuangzy/caretclip/releases/latest)
 
-**Homebrew** — Install from the project’s tap once the Cask is published.
+**Homebrew** — Install from the project’s [tap](https://github.com/superhuangzy/homebrew-tap).
 
 ```sh
 brew install --cask superhuangzy/tap/caretclip

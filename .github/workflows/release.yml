@@ -4,12 +4,18 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      sync_tap:
+        description: Sync only the Homebrew tap from the latest release (master only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.sync_tap }}
     runs-on: macos-15
     outputs:
       release_ref: ${{ steps.version.outputs.ref }}
@@ -99,12 +105,16 @@ jobs:
       - name: Check whether the tap is configured
         id: tap
         env:
-          ENABLED: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+          ENABLED: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' || secrets.HOMEBREW_TAP_TOKEN != '' }}
         run: echo "enabled=$ENABLED" >> "$GITHUB_OUTPUT"
 
   tap:
     needs: publish
-    if: needs.publish.outputs.tap_enabled == 'true'
+    if: >-
+      !cancelled() && github.repository == 'superhuangzy/caretclip' &&
+      ((needs.publish.result == 'success' && needs.publish.outputs.tap_enabled == 'true') ||
+       (github.event_name == 'workflow_dispatch' && inputs.sync_tap && github.ref == 'refs/heads/master'))
+    concurrency: homebrew-tap
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -114,15 +124,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip="CaretClip-${GITHUB_REF_NAME#v}-universal.zip"
-          gh release download "$GITHUB_REF_NAME" --pattern "$zip" --pattern SHA256SUMS.txt
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag=$(gh release view --json tagName --jq .tagName)
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          zip="CaretClip-${tag#v}-universal.zip"
+          gh release download "$tag" --pattern "$zip" --pattern SHA256SUMS.txt
           sha256sum --check --ignore-missing SHA256SUMS.txt
           ./Scripts/render-cask.sh "$zip" > caretclip.rb
           ruby -c caretclip.rb
       - uses: actions/checkout@v5
         with:
           repository: superhuangzy/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN || github.token }}
           path: tap
       - name: Update the Cask
         run: ./Scripts/update-homebrew-tap.sh caretclip.rb tap

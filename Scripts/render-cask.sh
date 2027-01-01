@@ -4,8 +4,11 @@ zip=${1:?Pass the Universal ZIP}
 config="$(dirname "$0")/../Config/AppIdentity.xcconfig"
 version=$(awk '$1 == "MARKETING_VERSION" { print $3 }' "$config")
 bundle_id=$(awk '$1 == "PRODUCT_BUNDLE_IDENTIFIER" { print $3 }' "$config")
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$bundle_id" =~ ^[a-zA-Z0-9.-]+$ ]]
-[[ "${zip##*/}" == "CaretClip-$version-universal.zip" ]]
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$bundle_id" =~ ^[a-zA-Z0-9.-]+$ ||
+      "${zip##*/}" != "CaretClip-$version-universal.zip" ]]; then
+    echo "Expected a Universal ZIP matching Config/AppIdentity.xcconfig" >&2
+    exit 1
+fi
 checksum=$(shasum -a 256 "$zip")
 zip_sha=${checksum%% *}
 

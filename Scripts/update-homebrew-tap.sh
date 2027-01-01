@@ -6,9 +6,10 @@ version_of() {
     awk -F '"' '/^  version / { print $2 }' "$1"
 }
 version=$(version_of "$cask")
-if [[ "${GITHUB_EVENT_NAME:-}" != push || "${GITHUB_REPOSITORY:-}" != superhuangzy/caretclip ||
-      ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "${GITHUB_REF:-}" != "refs/tags/v$version" ]]; then
-    echo "Tap updates require a matching release tag push" >&2
+event_ref="${GITHUB_EVENT_NAME:-}:${GITHUB_REF:-}"
+if [[ "${GITHUB_REPOSITORY:-}" != superhuangzy/caretclip || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
+      ( "$event_ref" != "push:refs/tags/v$version" && "$event_ref" != workflow_dispatch:refs/heads/master ) ]]; then
+    echo "Tap updates require a matching release tag push or a manual sync from master" >&2
     exit 1
 fi
 
@@ -21,8 +22,12 @@ if [[ -f "$tap/Casks/caretclip.rb" ]]; then
     fi
 fi
 
-origin=$(git -C "$tap" remote get-url origin)
-[[ "${origin%.git}" == https://github.com/superhuangzy/homebrew-tap ]]
+origin=$(git -C "$tap" remote get-url --push --all origin)
+if [[ "${origin%.git}" != https://github.com/superhuangzy/homebrew-tap &&
+      "${origin%.git}" != git@github.com:superhuangzy/homebrew-tap ]]; then
+    echo "Unexpected Homebrew tap push URL" >&2
+    exit 1
+fi
 mkdir -p "$tap/Casks"
 cp "$cask" "$tap/Casks/caretclip.rb"
 git -C "$tap" add -- Casks/caretclip.rb
