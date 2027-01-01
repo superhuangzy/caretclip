@@ -4,7 +4,18 @@
 
 CaretClip 是常驻菜单栏的 macOS 剪贴板历史工具。按 **⇧⌘V** 在文字光标旁打开 Quick Panel，按正文、来源应用或拼音搜索，直接粘贴回原来的应用。支持 **macOS 14 Sonoma 及以上版本**，适用于 Apple 芯片和 Intel Mac。
 
+<p align="center">
+  <img src="docs/screenshots/quick-panel-zh-cn.png" width="748" alt="Quick Panel 左侧显示置顶的周末出游计划和最近记录，右侧预览选中的帆船插画">
+</p>
+
 可记录纯文本、富文本、图片和文件列表。输入 `zsyh` 或 `zhaoshangyinhang` 即可找到「招商银行」。用空格分隔多个词，可按任意顺序组合搜索。
+
+<details>
+  <summary>查看拼音首字母搜索示例</summary>
+  <p align="center">
+    <img src="docs/screenshots/pinyin-zh-cn.png" width="392" alt="在 Quick Panel 输入拼音首字母 zsyh，找到四条包含「招商银行」的记录">
+  </p>
+</details>
 
 | 按键 | 操作 |
 | --- | --- |
@@ -39,6 +50,10 @@ brew install --cask superhuangzy/tap/caretclip
 - **控制采集范围。** CaretClip 跳过带保密、临时或远程标记的内容，默认忽略常见密码管理应用，可在「设置 → 隐私」调整。浏览器密码扩展、macOS 15 菜单栏「密码」弹窗和 macOS 14 系统设置的密码面板可能缺少隐私标记或准确来源。建议优先使用自动填充，或在复制敏感内容前按住 ⌥ 点菜单栏图标暂停记录，也可选择「仅忽略下一次复制」。
 - **普通历史**默认上限为 1,000 条和 1 GB，默认永久保留。置顶记录免于自动淘汰和常规清空。在「设置 → 存储」中可调整上限或清空含置顶在内的全部记录。
 - **更新检查**最早在启动 30 秒后访问 GitHub Releases，之后每天检查。请求包含版本号，剪贴板内容留在本机。可在「设置 → 关于与诊断」关闭自动检查。
+
+<p align="center">
+  <img src="docs/screenshots/storage-zh-cn.png" width="628" alt="存储设置显示普通历史上限为 1,000 条、永久保留、磁盘预算为 1 GB，置顶记录单独统计">
+</p>
 
 ## 无 Xcode 的本机开发
 

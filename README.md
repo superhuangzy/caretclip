@@ -4,7 +4,18 @@
 
 CaretClip keeps clipboard history on your Mac. Press **⇧⌘V** to open the Quick Panel near the text cursor, search by text, source app or Pinyin, and paste into the app you were using. It runs in the menu bar on **macOS 14 Sonoma or later**, on Apple silicon and Intel.
 
+<p align="center">
+  <img src="docs/screenshots/quick-panel-en.png" width="748" alt="Quick Panel with a pinned travel note, recent Clips and a side preview of the selected sailboat illustration">
+</p>
+
 Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find `招商银行`. Separate search terms with spaces to match them in any order.
+
+<details>
+  <summary>See a Pinyin search example</summary>
+  <p align="center">
+    <img src="docs/screenshots/pinyin-en.png" width="392" alt="The Pinyin initials zsyh match four Clips containing 招商银行 in the Quick Panel">
+  </p>
+</details>
 
 | Key | Action |
 | --- | --- |
@@ -39,6 +50,10 @@ To update, replace the app from a new DMG or run `brew upgrade --cask superhuang
 - **Control what gets saved.** CaretClip skips concealed, transient and remote clipboard entries, and excludes common password apps by default. Adjust exclusions in **Settings → Privacy**. Browser password extensions, the macOS 15 Passwords menu and the macOS 14 password pane can omit privacy markers or source details. Prefer autofill, ⌥-click the menu bar icon to pause capture, or choose **Ignore Next Copy** before copying a secret.
 - **Retention** defaults to 1,000 unpinned Clips and 1 GB, with no time limit. Pinned Clips survive automatic eviction and regular history clearing. Use **Settings → Storage** to change limits or erase all history including pins.
 - **Updates** check GitHub Releases daily, starting at least 30 seconds after launch. The request carries the app version and excludes clipboard contents. Turn automatic checks off in **Settings → About & Diagnostics**.
+
+<p align="center">
+  <img src="docs/screenshots/storage-en.png" width="628" alt="Storage settings showing the 1,000-Clip limit, unlimited retention time, 1 GB disk budget and separate usage for pinned Clips">
+</p>
 
 ## Develop without Xcode
 
