@@ -7,6 +7,7 @@ struct SearchArena: Sendable {
         let rowID: Int64
         let id: UUID
         let kind: ClipKind
+        let alternateInitials: Bool
         var activity: Double
         var pin: Double?
         var frequency: Int
@@ -20,7 +21,10 @@ struct SearchArena: Sendable {
         var body: Range<Int> { start ..< start + bodyLength }
         var full: Range<Int> { body.upperBound ..< body.upperBound + fullLength }
         var initials: Range<Int> { full.upperBound ..< full.upperBound + initialsLength }
-        var source: Range<Int> { initials.upperBound ..< initials.upperBound + sourceLength }
+        var source: Range<Int> {
+            let offset = initials.upperBound + (alternateInitials ? initialsLength + 1 : 0)
+            return offset ..< offset + sourceLength
+        }
     }
 
     private var slots: [Slot] = []
@@ -60,10 +64,12 @@ struct SearchArena: Sendable {
         let bodyLength = appendText(body)
         bytes.append(contentsOf: full.utf8)
         bytes.append(contentsOf: initials.utf8)
+        let length = initials.utf8.prefix { $0 != UInt8(ascii: "|") }.count
+        let hasAlternate = initials.utf8.count == length * 2 + 1
         let sourceLength = appendText(source)
-        slots.append(Slot(rowID: rowID, id: id, kind: kind, activity: activity, pin: pin, frequency: frequency,
+        slots.append(Slot(rowID: rowID, id: id, kind: kind, alternateInitials: hasAlternate, activity: activity, pin: pin, frequency: frequency,
                           mask: SearchQuery.mask(bytes[start...]), start: start, bodyLength: bodyLength,
-                          fullLength: full.utf8.count, initialsLength: initials.utf8.count, sourceLength: sourceLength))
+                          fullLength: full.utf8.count, initialsLength: hasAlternate ? length : initials.utf8.count, sourceLength: sourceLength))
     }
 
     /// The complete arena follows SQLite row_id order, including after deletions and rowid reuse.
@@ -114,7 +120,7 @@ struct SearchArena: Sendable {
     }
 
     private mutating func appendText(_ value: String) -> Int {
-        let text = value.unicodeScalars.contains { $0.value > 127 && $0.properties.isUppercase } ? value.lowercased() : value
+        let text = value.foldedSearchField
         bytes.append(contentsOf: text.utf8)
         return text.utf8.count
     }
@@ -128,10 +134,11 @@ struct SearchArena: Sendable {
         if let position = term.position(in: bytes[slot.full], phonetic: true) {
             return SearchScore(.pinyin, tier: 4, position: position, length: slot.fullLength, size: term.pinyin.count)
         }
-        if let position = term.position(in: bytes[slot.initials], phonetic: true) {
+        let alternate = slot.alternateInitials ? bytes[(slot.initials.upperBound + 1) ..< slot.source.lowerBound] : nil
+        if let position = term.position(in: bytes[slot.initials], phonetic: true, alternate: alternate) {
             return SearchScore(.initials, tier: 3, position: position, length: slot.initialsLength, size: term.pinyin.count)
         }
-        if let score = fuzzy.score(term.pinyin, in: bytes[slot.initials]) {
+        if let score = fuzzy.score(term.pinyin, in: bytes[slot.initials], alternate: alternate) {
             return SearchScore(.initials, tier: 2, quality: score)
         }
         if let position = term.position(in: bytes[slot.source]) {
@@ -141,7 +148,7 @@ struct SearchArena: Sendable {
     }
 
     private func rank(_ slot: Slot, query: SearchQuery, now: Double, bytes: UnsafeBufferPointer<UInt8>,
-                      fuzzy: inout FuzzyMatcher, body: String? = nil) -> RankedClip?
+                      fuzzy: inout FuzzyMatcher, body: Data? = nil) -> RankedClip?
     {
         let pinned = slot.pin != nil
         if query.terms.isEmpty {
@@ -169,24 +176,51 @@ struct SearchArena: Sendable {
     }
 
     func supplement(_ hot: RankedResults, in db: Database, pattern: String, query: SearchQuery, now: Double) throws -> ClipSearchResults {
-        let rows = try Row.fetchCursor(db, sql: """
-        SELECT c.row_id, c.body FROM clips_fts JOIN clip_search c ON c.row_id = clips_fts.rowid
-        WHERE clips_fts MATCH ?
-        """, arguments: [pattern])
+        var candidates = try Int64.fetchSet(db, sql: "SELECT rowid FROM clips_fts WHERE clips_fts MATCH ?", arguments: [pattern])
         var combined = hot
         var fuzzy = FuzzyMatcher()
-        while let row = try rows.next() {
-            try Task.checkCancellation()
-            guard let index = index(of: row[0]) else { continue }
-            let slot = slots[index]
-            bytes.withUnsafeBufferPointer { buffer in
+        try bytes.withUnsafeBufferPointer { buffer in
+            // Short terms have no postings. All longer terms may already match pinyin, source or another hot field.
+            let longTerms = query.terms.filter(\.indexable)
+            if longTerms.count < query.terms.count {
+                for slot in slots {
+                    try Task.checkCancellation()
+                    if longTerms.allSatisfy({ match($0, in: slot, bytes: buffer, fuzzy: &fuzzy) != nil }) {
+                        candidates.insert(slot.rowID)
+                    }
+                }
+            }
+            var pending: [UUID: (index: Int, previous: RankedClip?)] = [:]
+            for id in candidates {
+                try Task.checkCancellation()
+                guard let index = index(of: id) else { continue }
+                let slot = slots[index]
                 let previous = rank(slot, query: query, now: now, bytes: buffer, fuzzy: &fuzzy)
-                if let previous, previous.hit.channel == .exact || slot.kind == .fileList { return }
-                if let match = rank(slot, query: query, now: now, bytes: buffer, fuzzy: &fuzzy, body: row[1]) {
-                    if let previous {
-                        if match > previous { combined.promote(match) }
-                    } else {
-                        combined.include(match)
+                if let previous, previous.hit.channel == .exact || slot.kind == .fileList { continue }
+                pending[slot.id] = (index, previous)
+            }
+            let ids = Array(pending.keys)
+            let batch = db.maximumStatementArgumentCount
+            for start in stride(from: 0, to: ids.count, by: batch) {
+                let part = ids[start ..< min(start + batch, ids.count)]
+                // Dense hits are faster in payload order. Unary + disables random lookups into overflow pages.
+                let column = part.count > slots.count / 2 ? "+clip_id" : "clip_id"
+                let statement = try db.makeStatement(literal: """
+                SELECT clip_id, coalesce(inline_data, read_blob(blob_rel_path))
+                FROM clip_payloads WHERE role = 'plainText' AND \(sql: column) IN \(part)
+                """)
+                let rows = try Row.fetchCursor(statement)
+                while let row = try rows.next() {
+                    try Task.checkCancellation()
+                    guard let (index, previous) = pending[row[0]] else { continue }
+                    try row.withUnsafeData(atIndex: 1) { body in
+                        guard let match = rank(slots[index], query: query, now: now, bytes: buffer,
+                                               fuzzy: &fuzzy, body: body?.searchProjection) else { return }
+                        if let previous {
+                            if match > previous { combined.promote(match) }
+                        } else {
+                            combined.include(match)
+                        }
                     }
                 }
             }
@@ -213,11 +247,16 @@ struct SearchArena: Sendable {
             return result
         }
         guard !serial, slots.count >= 4000 else { return scan(slots.indices) }
-        let result = OSAllocatedUnfairLock(initialState: RankedResults(filter: filter, limit: limit))
+        let parts = OSAllocatedUnfairLock(initialState: Array(repeating: RankedResults(filter: filter, limit: limit), count: 4))
         DispatchQueue.concurrentPerform(iterations: 4) { shard in
             let part = scan(shard * slots.count / 4 ..< (shard + 1) * slots.count / 4)
-            result.withLock { $0.merge(part) }
+            parts.withLock { $0[shard] = part }
         }
-        return result.withLock { $0 }
+        // Merge newest rows first so records with the same score usually already follow the tie-break order.
+        return parts.withLock { results in
+            var result = results.removeLast()
+            for part in results.reversed() { result.merge(part) }
+            return result
+        }
     }
 }

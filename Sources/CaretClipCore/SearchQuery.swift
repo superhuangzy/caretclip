@@ -2,6 +2,40 @@ import Foundation
 
 typealias SearchField = Slice<UnsafeBufferPointer<UInt8>>
 
+extension SearchField {
+    func reading(at index: Int, alternate: SearchField?) -> UInt8? {
+        guard let alternate else { return nil }
+        return alternate[alternate.startIndex + (index - startIndex)]
+    }
+}
+
+extension String {
+    /// Keep ASCII case in the hot fields for camelCase boundary scoring.
+    var foldedSearchField: String {
+        guard unicodeScalars.contains(where: { $0.value > 127 && $0.properties.changesWhenCaseFolded }) else { return self }
+        return folding(options: .caseInsensitive, locale: nil)
+    }
+}
+
+extension Data {
+    var searchProjection: Data {
+        let text = String(decoding: self, as: UTF8.self)
+        let folded = text.utf8.count == text.utf16.count ? text.lowercased() : text.folding(options: .caseInsensitive, locale: nil)
+        var bytes = Data(folded.utf8)
+        // Match FTS5's external content past embedded NULs, without altering the original.
+        let hasNUL = bytes.withUnsafeBytes { buffer in
+            guard let start = buffer.baseAddress else { return false }
+            return memchr(start, 0, buffer.count) != nil
+        }
+        if hasNUL {
+            bytes.withUnsafeMutableBytes { buffer in
+                for index in buffer.indices where buffer[index] == 0 { buffer[index] = 32 }
+            }
+        }
+        return bytes
+    }
+}
+
 extension UInt8 {
     var lowercaseASCII: UInt8 { (65 ... 90).contains(self) ? self + 32 : self }
 }
@@ -17,47 +51,48 @@ struct SearchQuery: Sendable {
 
     /// A different term may match a hot field such as pinyin or source, so SQL only narrows candidates.
     var trigramPattern: String? {
+        func quoted(_ scalars: String.UnicodeScalarView.SubSequence) -> String {
+            "\"" + String(scalars).replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
         let literals = terms.compactMap { term -> String? in
-            guard term.original.count >= 3, !term.original.utf8.contains(0) else { return nil }
-            return "\"" + term.original.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            guard term.indexable else { return nil }
+            let scalars = term.folded.unicodeScalars
+            // Intersect two postings instead of asking FTS to align every overlapping trigram in a long phrase.
+            if scalars.count > 5 { return "(" + quoted(scalars.prefix(3)) + " AND " + quoted(scalars.suffix(3)) + ")" }
+            return quoted(scalars[...])
         }
         return literals.isEmpty ? nil : literals.joined(separator: " OR ")
     }
 
     struct Term: Sendable {
-        let original: String
+        let folded: String
+        let indexable: Bool
         let text: [UInt8]
         let pinyin: [UInt8]
 
         init(_ input: String) {
-            original = input
-            text = Array(input.lowercased().utf8)
+            folded = input.folding(options: .caseInsensitive, locale: nil)
+            indexable = input.count >= 3 && !input.utf8.contains(0)
+            text = Array(folded.utf8)
             pinyin = text.allSatisfy { $0 < 128 } ? text : Array(Pinyin.fold(input).utf8)
         }
 
-        func deepMatch(in body: String, path: Bool) -> SearchScore? {
-            let position: Int
-            if text.allSatisfy({ $0 < 128 }), let offset = body.utf8.withContiguousStorageIfAvailable({ self.position(in: $0[...]) }) ?? nil {
-                position = offset
-            } else if original.unicodeScalars.contains(where: \.properties.isCased) {
-                guard let range = body.range(of: original, options: [.caseInsensitive, .literal]) else { return nil }
-                position = body.utf8.distance(from: body.startIndex, to: range.lowerBound)
-            } else {
-                // Uncased terms need no Unicode case folding across thousands of file paths.
-                guard let range = Data(body.utf8).range(of: Data(text)) else { return nil }
-                position = range.lowerBound
-            }
+        func deepMatch(in body: Data, path: Bool) -> SearchScore? {
+            guard let match = body.range(of: Data(text)) else { return nil }
             return SearchScore(path ? .path : .exact, tier: path ? 1 : 6,
-                               position: position, length: body.utf8.count, size: text.count)
+                               position: match.lowerBound, length: body.count, size: text.count)
         }
 
         @inline(__always)
-        func position(in field: SearchField, phonetic: Bool = false) -> Int? {
+        func position(in field: SearchField, phonetic: Bool = false, alternate: SearchField? = nil) -> Int? {
             let pattern = phonetic ? pinyin : text
             guard !pattern.isEmpty, pattern.count <= field.count else { return nil }
-            for start in field.startIndex ... field.endIndex - pattern.count where field[start].lowercaseASCII == pattern[0] {
+            func matches(_ index: Int, _ byte: UInt8) -> Bool {
+                field[index].lowercaseASCII == byte || field.reading(at: index, alternate: alternate) == byte
+            }
+            for start in field.startIndex ... field.endIndex - pattern.count where matches(start, pattern[0]) {
                 var matched = 1
-                while matched < pattern.count, field[start + matched].lowercaseASCII == pattern[matched] {
+                while matched < pattern.count, matches(start + matched, pattern[matched]) {
                     matched += 1
                 }
                 if matched == pattern.count { return start - field.startIndex }

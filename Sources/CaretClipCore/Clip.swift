@@ -3,8 +3,12 @@ import Foundation
 public extension String {
     var clipDisplayText: String {
         // The three stripped scalars start with E2 or EF in UTF-8. Reuse the input for ordinary large text.
+        let needsFiltering = utf8.withContiguousStorageIfAvailable { buffer in
+            guard let start = buffer.baseAddress else { return false }
+            return memchr(start, 0xE2, buffer.count) != nil || memchr(start, 0xEF, buffer.count) != nil
+        } ?? true
         var visible = self
-        if utf8.contains(0xE2) || utf8.contains(0xEF) {
+        if needsFiltering {
             visible.unicodeScalars.removeAll { $0 == "\u{FFFC}" || $0 == "\u{200C}" || $0 == "\u{200B}" }
         }
         guard visible.unicodeScalars.allSatisfy(\.properties.isWhitespace) else { return visible }
@@ -62,7 +66,18 @@ public struct Clip: Sendable, Identifiable, Equatable {
     public let contentFingerprint: String
     public let previewTitle: String
     public var pinyinFull = ""
-    public var pinyinInitials = ""
+    var indexedInitials = ""
+    /// Keep the original flat list for Clip callers. Only the search index needs aligned alternatives.
+    public var pinyinInitials: String {
+        get {
+            guard let divider = indexedInitials.firstIndex(of: "|") else { return indexedInitials }
+            let primary = indexedInitials[..<divider]
+            let alternate = indexedInitials[indexedInitials.index(after: divider)...]
+            return String(primary) + String(zip(primary, alternate).compactMap { $0 != $1 ? $1 : nil })
+        }
+        set { indexedInitials = newValue }
+    }
+
     public let source: ClipSource
     public let firstCopiedAt: Date
     public var lastActivityAt: Date
@@ -93,7 +108,7 @@ public struct CapturedClip: Sendable, Equatable {
             contentFingerprint: ContentFingerprint.compute(payload),
             previewTitle: preview.clipDisplayText,
             pinyinFull: pinyin.full,
-            pinyinInitials: pinyin.initials,
+            indexedInitials: pinyin.initials,
             source: source,
             firstCopiedAt: copiedAt,
             lastActivityAt: copiedAt,

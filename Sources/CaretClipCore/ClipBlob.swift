@@ -37,6 +37,16 @@ struct StoredComponent {
         return directory.appending(path: path)
     }
 
+    static func indexedText(_ path: String, in directory: URL) throws -> Data? {
+        let file = try url(path, in: directory)
+        do {
+            let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+            return digest(bytes) == file.deletingPathExtension().lastPathComponent ? bytes : nil
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
     func writeBlob(in directory: URL, at date: Date) throws -> Bool {
         guard let path else { return false }
         let url = try Self.url(path, in: directory)

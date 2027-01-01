@@ -21,7 +21,7 @@ extension Clip {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *
         """)
         guard let row = try Row.fetchOne(statement, arguments: [
-            id, kind.rawValue, contentFingerprint, previewTitle, prefix, pinyinFull, pinyinInitials,
+            id, kind.rawValue, contentFingerprint, previewTitle, prefix, pinyinFull, indexedInitials,
             bundleID, displayName, firstCopiedAt.timeIntervalSinceReferenceDate, lastActivityAt.timeIntervalSinceReferenceDate,
             copyCount, pasteCount, pinnedAt?.timeIntervalSinceReferenceDate, totalPayloadBytes,
             imageMetadata?.width, imageMetadata?.height, imageMetadata?.uti,
@@ -56,7 +56,7 @@ extension Clip {
         let pinned: Double? = row["pinned_at"]
         self.init(
             id: id, kind: kind, contentFingerprint: row["content_fingerprint"], previewTitle: row["preview_title"],
-            pinyinFull: row["pinyin_full"], pinyinInitials: row["pinyin_initials"], source: source,
+            pinyinFull: row["pinyin_full"], indexedInitials: row["pinyin_initials"], source: source,
             firstCopiedAt: Date(timeIntervalSinceReferenceDate: row["first_copied_at"]),
             lastActivityAt: Date(timeIntervalSinceReferenceDate: row["last_activity_at"]),
             copyCount: row["copy_count"], pasteCount: row["paste_count"], pinnedAt: pinned.map(Date.init(timeIntervalSinceReferenceDate:)),
