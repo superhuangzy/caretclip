@@ -1,0 +1,34 @@
+excluded:
+  - .build
+  - .swiftpm
+  - Config/KeyboardShortcutsCLT/Upstream
+only_rules:
+  - custom_rules
+custom_rules:
+  no_xctest:
+    regex: '\bimport\s+(?:(?:class|func|var|let|struct|enum|protocol|typealias)\s+)?XCTest\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Use Swift Testing."
+    severity: error
+  no_production_print:
+    included: '(^|/)(Sources/(?!CaretClipBench/)|App/)'
+    regex: '(?<![\w.])(?:Swift\.)?(?:print|debugPrint)\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Use a privacy-aware logger in production code."
+    severity: error
+  no_public_clip_data:
+    regex: '(?i)\\#*\([^"\\]*(?:clip|pasteboard|payload|text|content|title|path|file|url|query|search|keyword|term|snippet|preview|html|rtf)[^"\\]*,\s*privacy\s*:\s*\.public\b'
+    excluded_match_kinds: [comment, doccomment]
+    message: "Keep clip contents, file paths and searches private."
+    severity: error
+  no_panel_key_equivalent:
+    regex: '\.keyboardShortcut\s*\(\s*(?:KeyEquivalent\s*)?\.\s*(?:return|escape)\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Handle Quick Panel Return and Escape in the IME-aware key handler."
+    severity: error
+  tis_main_actor:
+    # Keep TIS in a small explicitly isolated function, outside any nested closure.
+    regex: '(?<!^[ \t]{0,64}@MainActor\s{1,64}[^{};/]{1,200}\{[^{};]{0,240})\bTISCopyCurrentKeyboardLayoutInputSource\s*\('
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Call TIS directly in a small @MainActor function."
+    severity: error

@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install development tools
+        run: brew install swiftlint swiftformat xcodegen
+      - name: Select Xcode 16.4
+        run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+      - name: Check Swift sources and lint fixtures
+        run: |
+          swiftlint lint --strict
+          ./Scripts/test-lint.sh
+          swiftformat --lint .
+      - name: Build and test all SwiftPM targets
+        run: |
+          swift build
+          swift test
+      - name: Guard against 50k search regressions
+        run: |
+          swift run -c release CaretClipBench --scale 50k --format json > "$RUNNER_TEMP/bench.json"
+          jq -e '
+            .runs[0].metrics | map(select(.interval == "search_tier1_and_tier2")) |
+            length == 9 and all(.p95 > 0 and .p95 < 100)
+          ' "$RUNNER_TEMP/bench.json"
+      - name: Verify development app
+        run: ./Scripts/package-dev-app.sh
+      - name: Archive and verify the Universal release (dry run)
+        env:
+          SIGNING_MODE: adhoc
+        run: ./Scripts/release-archive.sh "$RUNNER_TEMP/release"

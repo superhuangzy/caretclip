@@ -1,0 +1,24 @@
+name: CaretClip
+packages:
+  CaretClip:
+    path: ..
+targets:
+  CaretClip:
+    type: application
+    platform: macOS
+    sources:
+      - CaretClip.swift
+      - Assets.xcassets
+    configFiles:
+      Debug: ../Config/AppIdentity.xcconfig
+      Release: ../Config/AppIdentity.xcconfig
+    settings:
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      INFOPLIST_FILE: Info.plist
+      CODE_SIGN_ENTITLEMENTS: CaretClip.entitlements
+      SWIFT_VERSION: "6.0"
+      SWIFT_STRICT_CONCURRENCY: complete
+    dependencies:
+      - package: CaretClip
+        product: CaretClipApp
+    scheme: {}
