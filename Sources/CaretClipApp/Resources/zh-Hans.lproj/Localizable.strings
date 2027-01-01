@@ -72,6 +72,7 @@
 "panel.missingFiles" = "原文件已移动或删除，无法粘贴文件；按 ⇧↵ 可粘贴原始路径。";
 "panel.skippedFiles" = "已跳过 %d 个失效文件";
 "panel.copied" = "已复制，请按 ⌘V 粘贴";
+"panel.clipboardChanged" = "剪贴板内容已更改，请重新选择条目重试。";
 "panel.all" = "全部";
 "panel.text" = "文本";
 "panel.images" = "图片";

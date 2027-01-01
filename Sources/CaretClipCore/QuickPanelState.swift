@@ -13,7 +13,7 @@ public enum QuickPanelKey: Sendable, Equatable {
 public enum QuickPanelEffect: Sendable, Equatable {
     case passThrough, handled, open, dismiss, openSettings
     case paste(UUID, PasteAction, forcePaste: Bool = false)
-    case setPinned(UUID, Bool), delete(UUID), confirmDelete(UUID)
+    case setPinned(UUID, Bool), delete(UUID, confirmed: Bool = false), confirmDelete(UUID)
     case scrollPreview(up: Bool)
 }
 
@@ -109,7 +109,7 @@ public final class QuickPanelState {
         if let id = pendingDeletion {
             pendingDeletion = nil
             if key == .escape { return .handled }
-            if key == .enter { return .delete(id) }
+            if key == .enter { return .delete(id, confirmed: true) }
         }
         switch key {
         case .up, .controlP: move(by: -1, pointer: pointer)
@@ -173,12 +173,24 @@ public final class QuickPanelState {
             return .setPinned(id, !hit.isPinned)
         case .delete:
             guard hit.isPinned else { return .delete(id) }
-            phase = .toggle
-            selectedID = id
-            userSelected = true
-            pendingDeletion = id
+            confirmDeletion(id)
             return .confirmDelete(id)
         default: return .passThrough
+        }
+    }
+
+    private func confirmDeletion(_ id: UUID) {
+        phase = .toggle
+        selectedID = id
+        userSelected = true
+        pendingDeletion = id
+    }
+
+    public func performDelete(_ id: UUID, confirmed: Bool, store: ClipStore) async throws {
+        if confirmed {
+            try await store.delete(id)
+        } else if try await !store.deleteIfUnpinned(id), !Task.isCancelled, isVisible, selectedID == id {
+            confirmDeletion(id)
         }
     }
 
@@ -200,7 +212,7 @@ public final class QuickPanelState {
         }
         switch outcome {
         case .copied, .pasted: try await store.recordPaste(id, moveToTop: moveToTop)
-        case .busy, .allFilesMissing: break
+        case .busy, .allFilesMissing, .clipboardChanged: break
         }
         return outcome
     }
@@ -239,7 +251,8 @@ public final class QuickPanelState {
         let query = query
         let filter = filter
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
-        for try await results in store.search(query, filter: filter, limit: .max, live: live) {
+        let updates = store.search(query, filter: filter, limit: .max, live: live, incremental: preview.mode != .locked)
+        for try await results in updates {
             try Task.checkCancellation()
             apply(results, query: query, filter: filter)
         }

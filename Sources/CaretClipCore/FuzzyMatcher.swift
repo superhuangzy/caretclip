@@ -8,11 +8,11 @@ struct FuzzyMatcher {
 
     private var columns: [Column] = []
 
-    mutating func score(_ pattern: [UInt8], in field: SearchField) -> Int? {
+    mutating func score(_ pattern: [UInt8], in field: SearchField, alternate: SearchField? = nil) -> Int? {
         guard pattern.count > 1, field.count >= pattern.count else { return nil }
         var length = 0
         var start = field.startIndex
-        for index in field.indices where field[index].lowercaseASCII == pattern[length] {
+        for index in field.indices where field[index].lowercaseASCII == pattern[length] || field.reading(at: index, alternate: alternate) == pattern[length] {
             if length == 0 { start = index }
             length += 1
             if length == pattern.count { break }
@@ -29,10 +29,11 @@ struct FuzzyMatcher {
         var best: Int?
         for index in start ..< field.endIndex {
             let byte = field[index].lowercaseASCII
-            guard mask & (1 << (byte & 63)) != 0 else { continue }
+            let other = field.reading(at: index, alternate: alternate) ?? byte
+            guard mask & ((1 << (byte & 63)) | (1 << (other & 63))) != 0 else { continue }
             let boundary = bonus(in: field, at: index)
             let last = min(length - 1, index - start)
-            for column in stride(from: last, through: 0, by: -1) where pattern[column] == byte {
+            for column in stride(from: last, through: 0, by: -1) where pattern[column] == byte || pattern[column] == other {
                 var score = 16 + 2 * boundary
                 if column > 0 {
                     let previous = columns[column - 1]

@@ -93,7 +93,8 @@ public protocol KeyboardLayoutKeyCodeResolver: Sendable {
 }
 
 public protocol PasteEventPoster: Sendable {
-    func postPaste(keyCode: CGKeyCode) async throws
+    /// Check clipboard ownership after the focus delay, immediately before dispatch.
+    func postPaste(keyCode: CGKeyCode, ifCurrent: @Sendable () -> Bool) async throws -> Bool
 }
 
 public enum LoginItemStatus: Sendable {

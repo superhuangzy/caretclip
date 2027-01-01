@@ -98,11 +98,18 @@ public struct PanelPlacement: Sendable {
     }
 
     public func previewFrame(size: CGSize) -> CGRect {
-        let width = min(size.width, bounds.width)
+        let right = bounds.maxX - frame.maxX - 8
+        let left = frame.minX - bounds.minX - 8
+        let width = min(size.width, max(left, right))
+        if width <= 0 {
+            let top = bounds.maxY - frame.maxY - 8
+            let bottom = frame.minY - bounds.minY - 8
+            let height = max(0, min(size.height, max(top, bottom)))
+            let y = top >= bottom ? frame.maxY + 8 : frame.minY - 8 - height
+            return CGRect(x: frame.minX, y: y, width: min(size.width, frame.width), height: height)
+        }
         let height = min(size.height, bounds.height)
-        let right = frame.maxX + 8
-        let left = frame.minX - 8 - width
-        let x = right + width <= bounds.maxX ? right : max(bounds.minX, left)
+        let x = right >= width ? frame.maxX + 8 : frame.minX - 8 - width
         let y = min(max(frame.maxY - height, bounds.minY), bounds.maxY - height)
         return CGRect(x: x, y: y, width: width, height: height)
     }

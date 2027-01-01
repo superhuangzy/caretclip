@@ -58,12 +58,12 @@ public extension ClipStore {
     }
 
     nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100,
-                            live: Bool = false) -> AsyncThrowingStream<ClipSearchResults, Error>
+                            live: Bool = false, incremental: Bool = true) -> AsyncThrowingStream<ClipSearchResults, Error>
     {
         AsyncThrowingStream { continuation in
             let producer = Task {
                 do {
-                    try await publish(query, filter: filter, limit: limit, live: live, to: continuation)
+                    try await publish(query, filter: filter, limit: limit, live: live, incremental: incremental, to: continuation)
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
@@ -73,28 +73,28 @@ public extension ClipStore {
         }
     }
 
-    private func publish(_ input: String, filter: ClipFilter, limit: Int, live: Bool,
+    private func publish(_ input: String, filter: ClipFilter, limit: Int, live: Bool, incremental: Bool,
                          to output: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
-        guard live else { return try await searchOnce(input, filter: filter, limit: limit, to: output) }
+        guard live else { return try await searchOnce(input, filter: filter, limit: limit, incremental: incremental, to: output) }
         let id = UUID()
         let (changes, signal) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         searchObservers[id] = signal
         defer { searchObservers[id] = nil }
-        try await searchOnce(input, filter: filter, limit: limit, to: output)
+        try await searchOnce(input, filter: filter, limit: limit, incremental: incremental, to: output)
         for await _ in changes {
             // A partial page can temporarily hide a locked preview selected from the previous deep results.
             try await searchOnce(input, filter: filter, limit: limit, incremental: false, to: output)
         }
     }
 
-    private func searchOnce(_ input: String, filter: ClipFilter, limit: Int, incremental: Bool = true,
+    private func searchOnce(_ input: String, filter: ClipFilter, limit: Int, incremental: Bool,
                             to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
         let interval = ClipInterval.search.begin()
         defer { interval.end() }
         if searchArena == nil {
-            try continuation.yield(searchPrefix(input, filter: filter, limit: limit, serial: false))
+            if incremental { try continuation.yield(searchPrefix(input, filter: filter, limit: limit, serial: false)) }
             try await warmSearch()
         }
         let query = SearchQuery(input)

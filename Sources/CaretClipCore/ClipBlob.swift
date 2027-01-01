@@ -9,7 +9,7 @@ struct StoredComponent {
 
     init(_ component: ClipPayload.Component) {
         self.component = component
-        sha256 = SHA256.hash(data: component.data).map { String(format: "%02x", $0) }.joined()
+        sha256 = Self.digest(component.data)
         guard component.role == .image || component.data.count > 65536 else {
             path = nil
             return
@@ -26,6 +26,10 @@ struct StoredComponent {
         path = "blobs/\(sha256.prefix(2))/\(sha256).\(ext)"
     }
 
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     static func url(_ path: String, in directory: URL) throws -> URL {
         guard path.wholeMatch(of: /blobs\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z]+/) != nil else {
             throw CocoaError(.fileReadCorruptFile)
@@ -33,10 +37,21 @@ struct StoredComponent {
         return directory.appending(path: path)
     }
 
+    static func indexedText(_ path: String, in directory: URL) throws -> Data? {
+        let file = try url(path, in: directory)
+        do {
+            let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+            return digest(bytes) == file.deletingPathExtension().lastPathComponent ? bytes : nil
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        }
+    }
+
     func writeBlob(in directory: URL, at date: Date) throws -> Bool {
         guard let path else { return false }
         let url = try Self.url(path, in: directory)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return false }
+        if FileManager.default.fileExists(atPath: url.path),
+           try Data(contentsOf: url, options: .mappedIfSafe) == component.data { return false }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         // Foundation writes to a sibling temporary file and atomically renames it.
         try component.data.write(to: url, options: .atomic)

@@ -60,23 +60,12 @@ public actor ClipStore {
         var configuration = Configuration()
         configuration.prepareDatabase { db in
             db.add(function: DatabaseFunction("search_bytes", argumentCount: 1, pure: true) { values in
-                guard var bytes = Data.fromDatabaseValue(values[0]) else { return nil }
-                // FTS5 and its external content reader must see the same length-preserving projection.
-                if bytes.withUnsafeBytes({ (buffer: UnsafeRawBufferPointer) in buffer.contains(0) }) {
-                    bytes.withUnsafeMutableBytes { buffer in
-                        for index in buffer.indices where buffer[index] == 0 { buffer[index] = 32 }
-                    }
-                }
-                return bytes
+                Data.fromDatabaseValue(values[0])?.searchProjection
             })
             db.add(function: DatabaseFunction("read_blob", argumentCount: 1) { values in
                 guard let path = String.fromDatabaseValue(values[0]) else { return nil }
-                do {
-                    return try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
-                } catch CocoaError.fileReadNoSuchFile {
-                    // A surviving shared reference may have no tokens while its original is missing.
-                    return Data()
-                }
+                // Shared references have no tokens until the original has been restored.
+                return try StoredComponent.indexedText(path, in: dataDirectory) ?? Data()
             })
             if !db.configuration.readonly {
                 try db.execute(sql: "PRAGMA page_size = 4096; PRAGMA auto_vacuum = INCREMENTAL;")
@@ -187,6 +176,19 @@ public actor ClipStore {
                 WHERE p.role = 'plainText' AND (p.byte_size > 512 OR c.kind = 'fileList');
             INSERT INTO clips_fts(clips_fts) VALUES ('rebuild');
             """)
+        }
+        migrator.registerMigration("positionalInitials") { db in
+            let rows = try Row.fetchAll(db, sql: """
+            SELECT row_id, preview_title, pinyin_initials FROM clips WHERE pinyin_initials != '' AND preview_title GLOB ?
+            """, arguments: [Pinyin.polyphonePattern])
+            let update = try db.cachedStatement(sql: "UPDATE clips SET pinyin_initials = ? WHERE row_id = ?")
+            for row in rows {
+                let initials = Pinyin.index(row[1]).initials
+                if initials != row[2] as String { try update.execute(arguments: [initials, row[0] as Int64]) }
+            }
+        }
+        migrator.registerMigration("foldedSearchText") { db in
+            try db.execute(sql: "INSERT INTO clips_fts(clips_fts) VALUES ('rebuild')")
         }
         try migrator.migrate(database)
         // Opening a GRDB pool writes a WAL frame even without a capture. Keep the post-GC budget stable on relaunch.

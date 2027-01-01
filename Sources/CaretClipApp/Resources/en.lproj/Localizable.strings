@@ -72,6 +72,7 @@
 "panel.missingFiles" = "Original files were moved or deleted. Press ⇧↵ to paste file paths instead.";
 "panel.skippedFiles" = "Unavailable files skipped: %d";
 "panel.copied" = "Copied — press ⌘V to paste";
+"panel.clipboardChanged" = "Clipboard changed. Select the clip again to retry.";
 "panel.all" = "All";
 "panel.text" = "Text";
 "panel.images" = "Images";

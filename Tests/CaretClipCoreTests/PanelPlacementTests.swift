@@ -111,6 +111,27 @@ extension PanelPlacementTests {
 }
 
 extension PanelPlacementTests {
+    @Test(arguments: [900.0, 1024.0, 1280.0])
+    func centeredPreviewFitsTheAvailableSideWithoutOverlap(width: CGFloat) {
+        let frame = CGRect(x: -width, y: 0, width: width, height: 720)
+        let screen = PanelScreen(frame: frame, visibleFrame: frame)
+        let panel = PanelPlacement(anchor: .center(frame), screen: screen, size: size)
+        let preview = panel.previewFrame(size: CGSize(width: 348, height: 410))
+        #expect(frame.insetBy(dx: 8, dy: 8).contains(preview))
+        #expect(preview.width == min(348, (width - size.width) / 2 - 16))
+        #expect(!panel.frame.intersects(preview))
+    }
+
+    @Test func previewUsesVerticalSpaceWhenThePanelFillsTheWidth() {
+        let frame = CGRect(x: 0, y: 0, width: 350, height: 800)
+        let screen = PanelScreen(frame: frame, visibleFrame: frame)
+        let panel = PanelPlacement(anchor: .center(frame), screen: screen, size: size)
+        let preview = panel.previewFrame(size: CGSize(width: 348, height: 410))
+        #expect(frame.insetBy(dx: 8, dy: 8).contains(preview))
+        #expect(!preview.isEmpty)
+        #expect(!panel.frame.intersects(preview))
+    }
+
     @Test func sidePreviewPrefersRightFlipsLeftAndClampsVertically() {
         let right = PanelPlacement(anchor: .pointer(CGPoint(x: 30, y: 70)), screen: primary, size: size)
         let previewSize = CGSize(width: 348, height: 410)

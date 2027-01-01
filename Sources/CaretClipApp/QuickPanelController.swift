@@ -221,7 +221,7 @@ final class QuickPanelController {
             }
             return
         case let .setPinned(id, pinned): try await app.store.setPinned(pinned, for: id)
-        case let .delete(id): try await app.store.delete(id)
+        case let .delete(id, confirmed): try await state.performDelete(id, confirmed: confirmed, store: app.store)
         default: return
         }
     }

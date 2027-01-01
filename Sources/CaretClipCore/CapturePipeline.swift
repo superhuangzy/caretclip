@@ -51,7 +51,8 @@ public actor CapturePipeline {
         self.privacy = privacy
     }
 
-    public func write(_ payload: ClipPayload, source: ClipSource) throws {
+    @discardableResult
+    public func write(_ payload: ClipPayload, source: ClipSource) throws -> Int {
         let sourceID: String = switch source {
         case let .application(bundleID, _): bundleID
         case .unknown: ""
@@ -71,6 +72,7 @@ public actor CapturePipeline {
             items[index][CapturePrivacy.sourceType] = Data(sourceID.utf8)
         }
         lastChangeCount = try pasteboard.replaceContents(with: items)
+        return lastChangeCount
     }
 
     nonisolated var changeCount: Int { pasteboard.changeCount }
@@ -85,12 +87,15 @@ public actor CapturePipeline {
         let count = pasteboard.changeCount
         if let expected, expected != count { return nil }
         guard count != lastChangeCount else { return nil }
-        lastChangeCount = count
         if case let .paused(pause) = state {
+            lastChangeCount = count
             if pause == .ignoreNextCopy { state = .active }
             return nil
         }
         let types = pasteboard.types
+        // clearContents and the ensuing write can share a change count.
+        guard !types.isEmpty else { return nil }
+        lastChangeCount = count
         guard privacy.allows(types), count == pasteboard.changeCount else { return nil }
         var source = fallback
         if types.contains(CapturePrivacy.sourceType) {

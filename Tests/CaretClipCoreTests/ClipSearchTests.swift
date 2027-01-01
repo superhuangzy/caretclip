@@ -3,6 +3,88 @@ import Foundation
 import Testing
 
 extension ClipStoreTests {
+    @Test func mixedHotAndDeepTermsFindShortSuffixesInEitherOrderWithoutDuplicates() async throws {
+        let store = try open()
+        let prefix = "招商银行 " + String(repeating: "x", count: 600)
+        let match = try await store.save(capture(.plainText(prefix + " 项目单")))
+        try await store.save(capture(.plainText(prefix + " 客户")))
+        let both = try await store.save(capture(.plainText(prefix + " zsyh 项目单")))
+        try await store.warmSearch()
+        for query in ["zsyh 项目", "项目 zsyh", "zsyh 项目单", "招商银行 项目"] {
+            var last: ClipSearchResults?
+            for try await page in store.search(query) { last = page }
+            #expect(Set(last?.hits.map(\.id) ?? []) == [match.id, both.id], "\(query)")
+            #expect(last?.counts[.all] == 2)
+        }
+        #expect(try await store.searchPrefix("项目").hits.isEmpty)
+    }
+
+    @Test func isolatedInitialsBelongToOneSyllableEvenAfterReopening() async throws {
+        let store = try open()
+        let single = try await store.save(capture(.plainText("单")))
+        let name = try await store.save(capture(.plainText("单先生")))
+        let teacher = try await store.save(capture(.plainText("曾 老师")))
+        let pair = try await store.save(capture(.plainText("单 曾 老师")))
+        try await store.warmSearch()
+        #expect(try await store.searchPrefix("sxs").hits.map(\.id) == [name.id])
+        try await store.database.write { db in
+            try db.execute(sql: "UPDATE clips SET pinyin_initials = 'dxss' WHERE id = ?", arguments: [name.id])
+            try db.execute(sql: "DELETE FROM grdb_migrations WHERE identifier = 'positionalInitials'")
+        }
+        try await store.close()
+        let reopened = try open()
+        try await reopened.warmSearch()
+        for (query, id) in [("sxs", name.id), ("dxs", name.id), ("zls", teacher.id), ("cls", teacher.id),
+                            ("szls", pair.id), ("scls", pair.id), ("dzls", pair.id), ("dzs", pair.id), ("s", single.id)]
+        {
+            #expect(try await reopened.searchPrefix(query).hits.contains { $0.id == id }, "\(query)")
+        }
+        #expect(try await !reopened.searchPrefix("ds").hits.contains { $0.id == single.id })
+        #expect(try await !reopened.searchPrefix("dxss").hits.contains { $0.id == name.id })
+    }
+
+    @Test func unicodeCaseFoldingIsConsistentAcrossPrefixSourceAndDeepText() async throws {
+        let store = try open()
+        let source = ClipSource.application(bundleID: "test", displayName: "Straße")
+        let app = try await store.save(CapturedClip(payload: .plainText("other"), source: source, copiedAt: clock.now))
+        let title = "ǅEN Straße ΑΘΗΝΟΣ"
+        let hot = try await store.save(capture(.plainText(title)))
+        let deep = try await store.save(capture(.plainText(String(repeating: "x", count: 600) + title)))
+        try await store.warmSearch()
+        for query in ["ǅEN", "ǆen", "straße", "STRASSE", "αθηνος"] {
+            var last: ClipSearchResults?
+            for try await page in store.search(query) { last = page }
+            #expect(last?.hits.filter { $0.channel == .exact }.map(\.id) == [hot.id, deep.id], "\(query)")
+        }
+        #expect(try await store.searchPrefix("STRASSE").hits.last?.id == app.id)
+        #expect(try await store.load(hot.id)?.payload.plainText == title)
+    }
+
+    @Test func upgradeReindexesLegacyUnicodePostingsAndChecksTheWholePhrase() async throws {
+        let original = try open()
+        let prefix = String(repeating: "x", count: 600)
+        let saved = try await original.save(capture(.plainText(prefix + " Straße batch-completed")))
+        try await original.setPinned(true, for: saved.id)
+        try await original.save(capture(.plainText(prefix + " batch-skipped-then-aborted")))
+        try await original.database.write { db in
+            try db.execute(sql: """
+            INSERT INTO clips_fts(clips_fts) VALUES ('delete-all');
+            INSERT INTO clips_fts(rowid, body) SELECT c.row_id, CAST(p.inline_data AS TEXT)
+              FROM clips c JOIN clip_payloads p ON c.id = p.clip_id WHERE p.role = 'plainText';
+            DELETE FROM grdb_migrations WHERE identifier = 'foldedSearchText';
+            """)
+        }
+        try await original.close()
+        let reopened = try open()
+        for query in ["STRASSE", "batch-completed"] {
+            var matches: [ClipMatch] = []
+            for try await page in reopened.search(query) { matches = page.hits }
+            #expect(matches.map(\.id) == [saved.id])
+            #expect(matches.first?.isPinned == true)
+        }
+        #expect(try await reopened.load(saved.id)?.payload.plainText == prefix + " Straße batch-completed")
+    }
+
     @Test(arguments: [550, 70000])
     func deepSearchFindsTextAfterNULAndKeepsOriginalBytes(length: Int) async throws {
         let store = try open()
@@ -154,7 +236,28 @@ extension ClipStoreTests {
             let parallel = try await store.searchPrefix(input, filter: filter, limit: limit)
             #expect(parallel == serial)
             #expect(parallel.hits.count == limit)
+            let full = try await store.searchPrefix(input, filter: filter, limit: .max)
+            #expect(parallel.hits == Array(full.hits.prefix(limit)))
+            #expect(parallel.counts == full.counts)
         }
+    }
+
+    @Test func denseResultsUseActivityThenRowIDForTiesEvenAfterReuse() async throws {
+        let store = try open()
+        var ids: [UUID] = []
+        for index in 1000 ..< 1600 {
+            let clip = try await store.save(capture(.plainText("sample \(index)")))
+            ids.append(clip.id)
+        }
+        let first = ids.removeFirst()
+        let second = ids.removeFirst()
+        try await store.recordPaste(second)
+        clock.now.addTimeInterval(1)
+        try await store.recordPaste(first)
+        try await store.warmSearch()
+        let all = try await store.searchPrefix("e", limit: .max)
+        #expect(all.hits.map(\.id) == [first, second] + ids.reversed())
+        #expect(try await store.searchPrefix("e", limit: 90).hits == Array(all.hits.prefix(90)))
     }
 
     @Test func firstSearchPublishesSQLitePageThenRefreshesAfterWarmup() async throws {

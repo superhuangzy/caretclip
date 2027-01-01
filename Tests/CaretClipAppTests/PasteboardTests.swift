@@ -7,6 +7,19 @@ struct TestClock: CaretClipCore.Clock {
     let now = Date(timeIntervalSince1970: 1234)
 }
 
+@MainActor @Test(arguments: [false, true])
+func pollBetweenClearAndWriteCapturesTheCompletedVersionOnce(writeObjects: Bool) async throws {
+    let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+    defer { board.releaseGlobally() }
+    let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
+    board.clearContents()
+    #expect(await pipeline.pollNow() == nil)
+    let written = writeObjects ? board.writeObjects(["ready" as NSString]) : board.setString("ready", forType: .string)
+    try #require(written)
+    #expect(await pipeline.pollNow()?.payload == .plainText("ready"))
+    #expect(await pipeline.pollNow() == nil)
+}
+
 @MainActor @Test func settingsCopiesOnlyRedactedTextAndNeverCreatesHistory() async throws {
     let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
     defer { board.releaseGlobally() }
@@ -26,6 +39,22 @@ struct TestClock: CaretClipCore.Clock {
     try await SettingsCopy.upgrade.write(to: pipeline, diagnostics: summary)
     #expect(board.string(forType: .string) == "brew upgrade --cask superhuangzy/tap/caretclip")
     #expect(await observer.pollNow() == nil)
+}
+
+@MainActor @Test func nativeUTF16HTMLProjectsTextAndPreservesTheOriginal() async throws {
+    let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+    defer { board.releaseGlobally() }
+    let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
+    let title = NSAttributedString(string: "合计 42")
+    let html = try title.data(from: NSRange(location: 0, length: title.length), documentAttributes: [
+        .documentType: NSAttributedString.DocumentType.html, .characterEncoding: String.Encoding.utf16.rawValue,
+    ])
+    board.clearContents()
+    try #require(board.setData(html, forType: .html))
+    let payload = try #require(await pipeline.pollNow()?.payload)
+    #expect(payload == .richText(plainText: title.string, rtf: nil, html: html))
+    let preview = PreviewText.render(payload, formatted: true)
+    #expect(preview.string.trimmingCharacters(in: .whitespacesAndNewlines) == title.string)
 }
 
 @MainActor @Test func privateBoardPreservesRichTextAndPreventsRecapture() async throws {

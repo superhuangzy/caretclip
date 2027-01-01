@@ -55,7 +55,7 @@ struct SystemPasteEventPoster: PasteEventPoster {
         try Task.checkCancellation()
     }
 
-    nonisolated func postPaste(keyCode: CGKeyCode) async throws {
+    nonisolated func postPaste(keyCode: CGKeyCode, ifCurrent: @Sendable () -> Bool) async throws -> Bool {
         try await Self.waitForRelease()
         guard CGPreflightPostEventAccess(),
               let source = CGEventSource(stateID: .privateState),
@@ -68,8 +68,10 @@ struct SystemPasteEventPoster: PasteEventPoster {
         let command = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x000008) // NX_DEVICELCMDKEYMASK
         down.flags = command
         up.flags = command
+        guard ifCurrent() else { return false }
         down.post(tap: .cgSessionEventTap)
         up.post(tap: .cgSessionEventTap)
         DiagnosticCategory.paste.log.debug("Paste submitted")
+        return true
     }
 }

@@ -25,14 +25,18 @@ enum Pinyin {
                 else { continue }
                 let spelling = fold(latin).filter { $0.isASCII && $0.isLetter }
                 full += spelling
-                initials += split(spelling, into: word.count)
-                if let options = isolated[word] {
-                    alternatives += options.filter { $0 != spelling.first }
-                }
+                let letters = split(spelling, into: word.count)
+                initials += letters
+                if let options = isolated[word], letters.count == 1, let other = options.first(where: { $0 != letters.first }) {
+                    alternatives.append(other)
+                } else { alternatives += letters }
             }
-            return (full, initials + alternatives)
+            // Two aligned tracks let each syllable match either reading, using a single position.
+            return (full, initials == alternatives ? initials : initials + "|" + alternatives)
         }
     }
+
+    static var polyphonePattern: String { "*[" + isolated.keys.joined() + "]*" }
 
     static func fold(_ text: String) -> String {
         let vowels = text.lowercased().decomposedStringWithCanonicalMapping.replacingOccurrences(of: "u\u{308}", with: "v", options: .literal)
