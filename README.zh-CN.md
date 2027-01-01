@@ -30,7 +30,7 @@ CaretClip 是常驻菜单栏的 macOS 剪贴板历史工具。按 **⇧⌘V** �
 
 **DMG** — 下载同一版本的 `CaretClip-<version>-universal.dmg` 和 `SHA256SUMS.txt`。用 `shasum -a 256` 计算 DMG 的校验和，与文件中的对应行核对。打开映像，将 CaretClip 拖入「应用程序」，推出映像后启动安装好的应用。[GitHub Releases](https://github.com/superhuangzy/caretclip/releases/latest)
 
-**Homebrew** — 项目的个人 Tap 发布 Cask 后，可运行以下命令。
+**Homebrew** — 通过项目的 [Tap](https://github.com/superhuangzy/homebrew-tap) 安装。
 
 ```sh
 brew install --cask superhuangzy/tap/caretclip
