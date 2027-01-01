@@ -32,8 +32,8 @@ jobs:
         run: |
           brew install xcodegen
           sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
-      - name: Test all SwiftPM targets
-        run: swift test
+      - name: Test all SwiftPM targets in Release
+        run: swift test -c release
       - name: Archive and verify the Universal release
         env:
           SIGNING_MODE: adhoc
