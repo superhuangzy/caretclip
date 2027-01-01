@@ -4,8 +4,8 @@ public struct AppIdentity: Sendable {
     public static let productName = "CaretClip"
     public static let releaseBundleID = "io.github.superhuangzy.caretclip"
     public static let developmentSuffix = ".dev"
-    public static let marketingVersion = "1.0.0"
-    public static let buildVersion = "1"
+    public static let marketingVersion = "1.0.1"
+    public static let buildVersion = "2"
     public static let minimumSystemVersion = "14.0"
 
     public static let current = AppIdentity(bundleID: Bundle.main.bundleIdentifier)

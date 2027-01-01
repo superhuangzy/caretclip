@@ -2,6 +2,7 @@ import AppKit
 @testable import CaretClipApp
 import CaretClipCore
 import os
+import ServiceManagement
 import Testing
 
 @Test func menuBarAppUsesBuildSettings() throws {
@@ -97,8 +98,13 @@ struct AdvancingClock: _Concurrency.Clock {
     var status = LoginItemStatus.notRegistered
     var systemStatus = LoginItemStatus.notRegistered
     var launchedAsLoginItem = false
+    var refreshCount = 0
 
-    func refresh() { status = systemStatus }
+    func refresh() {
+        refreshCount += 1
+        status = systemStatus
+    }
+
     func setEnabled(_ enabled: Bool) async throws { systemStatus = enabled ? .enabled : .notRegistered }
     func openSystemSettingsLoginItems() { Issue.record("Unexpected login settings request") }
 }
@@ -157,6 +163,73 @@ struct AdvancingClock: _Concurrency.Clock {
             #expect(!app.shouldWelcome(relaunched: true))
             login.launchedAsLoginItem = true
             #expect(!app.shouldWelcome(relaunched: false))
+        }
+    }
+
+    @Test func installedAppTreatsInitialNotFoundAsToggleableAndBlocksEphemeralLocations() {
+        let appDirs = [URL(filePath: "/Applications"), URL(filePath: "/Users/tester/Applications")]
+        #expect(SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Applications/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+        #expect(SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Applications/Tools/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+        #expect(SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Users/tester/Applications/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+        #expect(!SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/ApplicationsExtra/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+        #expect(!SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Volumes/CaretClip/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: true
+        ))
+        #expect(!SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Applications/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: true
+        ))
+        #expect(!SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/private/var/folders/xx/yy/T/AppTranslocation/UUID/d/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+        #expect(!SystemLoginItemClient.isInstalledInApplications(
+            bundleURL: URL(filePath: "/Users/tester/Downloads/CaretClip.app"),
+            applicationDirectories: appDirs, isEphemeralVolume: false
+        ))
+
+        // On macOS 15, fresh ad-hoc apps in /Applications report .notFound before first register().
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .notFound, installedInApplications: true) == .notRegistered)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .notRegistered, installedInApplications: true) == .notRegistered)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .enabled, installedInApplications: true) == .enabled)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .requiresApproval, installedInApplications: true) == .requiresApproval)
+
+        // Outside Applications (e.g. DMG, AppTranslocation, Downloads), disallow enabling while keeping disable/approval states.
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .notFound, installedInApplications: false) == .notFound)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .notRegistered, installedInApplications: false) == .notFound)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .enabled, installedInApplications: false) == .enabled)
+        #expect(SystemLoginItemClient.resolveStatus(serviceStatus: .requiresApproval, installedInApplications: false) == .requiresApproval)
+    }
+
+    @Test func panelOpenAndFastMenuRefreshSkipSynchronousLoginItemXPC() async throws {
+        try await withApp { app in
+            login.refreshCount = 0
+            app.refreshAccessibilitySync()
+            #expect(login.refreshCount == 0)
+
+            await app.refreshAccess(includeLoginItem: false)
+            #expect(login.refreshCount == 0)
+
+            app.showHistory()
+            await app.panelEvents.pending?.value
+            #expect(app.panel.isVisible)
+            #expect(login.refreshCount == 0)
+
+            await app.refreshAccess()
+            #expect(login.refreshCount == 1)
         }
     }
 }
