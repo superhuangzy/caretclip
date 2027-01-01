@@ -119,6 +119,23 @@ struct QuickPanelIntegrationTests {
 }
 
 extension QuickPanelIntegrationTests {
+    @Test func tableCellsRemainSeparateAndStylesUseUTF16Offsets() async throws {
+        let html = Data("<table><tr><th>中文🚀</th> <th>值</th></tr><tr><td>12</td><td><b>34</b></td></tr></table>".utf8)
+        let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+        defer { board.releaseGlobally() }
+        let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
+        board.clearContents()
+        try #require(board.setData(html, forType: .html))
+        let payload = try #require(await pipeline.pollNow()?.payload)
+        #expect(payload.plainText == "中文🚀\t值\n12\t34")
+        let preview = await PreviewText.prepare(payload, formatted: true, missing: [])
+        #expect(preview.string.trimmingCharacters(in: .whitespacesAndNewlines) == payload.plainText)
+        let position = (preview.string as NSString).range(of: "34").location
+        try #require(position != NSNotFound)
+        let font = try #require(preview.attribute(.font, at: position, effectiveRange: nil) as? NSFont)
+        #expect(font.fontDescriptor.symbolicTraits.contains(.bold))
+    }
+
     @Test func formattedWhitespaceUsesTheSameVisibleControlsWithoutAlteringRichBytes() {
         let html = Data("<span> \t</span>".utf8)
         let payload = ClipPayload.richText(plainText: " \t", rtf: nil, html: html)

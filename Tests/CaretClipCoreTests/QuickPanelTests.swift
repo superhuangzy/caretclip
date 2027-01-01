@@ -104,6 +104,27 @@ extension QuickPanelTests {
         #expect(updates == 5)
     }
 
+    @Test func refiningAQueryKeepsThePreviewLockedUntilTheFinalPageIsEmpty() async throws {
+        let text = "ab" + String(repeating: "x", count: 600) + " abc"
+        let clip = try await store.save(fixture.capture(.plainText(text)))
+        panel.open()
+        try await panel.refresh(in: store)
+        try #require(panel.selectedID == clip.id)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        try #require(panel.preview.mode == .locked)
+        panel.query = "ab"
+        try await panel.refresh(in: store)
+        panel.query = "abc"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == clip.id)
+        #expect(panel.preview.mode == .locked)
+        panel.query = "abcd"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == nil)
+        #expect(panel.preview.mode == .hidden)
+    }
+
     @Test func liveUpdatesKeepAnUnchangedDeepSelectionAndItsLockedPreview() async throws {
         let clip = try await store.save(fixture.capture(.plainText(String(repeating: "x", count: 600) + "hiddenneedle")))
         try await store.save(fixture.capture(.plainText("hiddenneedle")))
@@ -247,6 +268,25 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test(arguments: [6, 8])
+    func rotatedJPEGPreviewKeepsFullResolutionAndOriginalBytes(orientation: Int) async throws {
+        let bytes = try encodedImage("public.jpeg", width: 640, height: 320, orientation: orientation)
+        let board = FakePasteboard()
+        let pipeline = CapturePipeline(pasteboard: board, clock: fixture.clock)
+        board.copy([["public.jpeg": bytes]])
+        let captured = try #require(await pipeline.pollNow())
+        try await store.save(captured)
+        panel.open()
+        panel.filter = .images
+        try await panel.refresh(in: store)
+        panel.handle(.spaceDown)
+        panel.handle(.spaceUp)
+        let loaded = try await panel.loadPreview(in: store)
+        #expect(loaded?.payload.components.first?.data == bytes)
+        #expect(panel.preview.fullImage?.width == 320)
+        #expect(panel.preview.fullImage?.height == 640)
+    }
+
     @Test func imagePreviewLoadsFullCASPayloadOnlyOnDemandAndReleasesOnBothExits() async throws {
         let clip = try await store.save(fixture.image(width: 720, height: 450))
         panel.open()

@@ -2,9 +2,13 @@ import Foundation
 
 public extension String {
     var clipDisplayText: String {
-        let visible = unicodeScalars.filter { $0 != "\u{FFFC}" && $0 != "\u{200C}" && $0 != "\u{200B}" }
-        guard visible.allSatisfy(\.properties.isWhitespace) else { return String(String.UnicodeScalarView(visible)) }
-        return String(visible.map { scalar -> Character in
+        // The three stripped scalars start with E2 or EF in UTF-8. Reuse the input for ordinary large text.
+        var visible = self
+        if utf8.contains(0xE2) || utf8.contains(0xEF) {
+            visible.unicodeScalars.removeAll { $0 == "\u{FFFC}" || $0 == "\u{200C}" || $0 == "\u{200B}" }
+        }
+        guard visible.unicodeScalars.allSatisfy(\.properties.isWhitespace) else { return visible }
+        return String(visible.unicodeScalars.map { scalar -> Character in
             switch scalar {
             case "\t": "␉"
             case "\n": "␊"

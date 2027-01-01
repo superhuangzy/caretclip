@@ -86,10 +86,16 @@ extension ClipSource {
 }
 
 private struct PreviewView: View {
+    private struct TextRequest: Equatable {
+        let formatted: Bool
+        let missing: IndexSet
+    }
+
     let clip: CapturedClip
     let preview: PanelPreviewState
     unowned let controller: PreviewPanelController
     @State private var formatted = true
+    @State private var document = NSAttributedString()
 
     private var kind: String {
         switch clip.clip.kind {
@@ -129,8 +135,12 @@ private struct PreviewView: View {
                         Text(L10n.string("panel.imageUnavailable"))
                     }
                 } else {
-                    PreviewDocument(text: PreviewText.render(clip.payload, formatted: formatted, missing: controller.missing),
-                                    controller: controller)
+                    let request = TextRequest(formatted: formatted, missing: controller.missing)
+                    PreviewDocument(text: document, controller: controller)
+                        .task(id: request) {
+                            let text = await PreviewText.prepare(clip.payload, formatted: request.formatted, missing: request.missing)
+                            if !Task.isCancelled { document = text }
+                        }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

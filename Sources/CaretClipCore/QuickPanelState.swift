@@ -251,7 +251,8 @@ public final class QuickPanelState {
         let query = query
         let filter = filter
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
-        for try await results in store.search(query, filter: filter, limit: .max, live: live) {
+        let updates = store.search(query, filter: filter, limit: .max, live: live, incremental: preview.mode != .locked)
+        for try await results in updates {
             try Task.checkCancellation()
             apply(results, query: query, filter: filter)
         }

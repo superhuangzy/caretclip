@@ -1,8 +1,12 @@
 import AppKit
 import CaretClipCore
 
-@MainActor
 enum PreviewText {
+    /// Construct a fresh document off the main actor, then transfer ownership to TextKit.
+    static func prepare(_ payload: ClipPayload, formatted: Bool, missing: IndexSet) async -> sending NSAttributedString {
+        render(payload, formatted: formatted, missing: missing)
+    }
+
     static func render(_ payload: ClipPayload, formatted: Bool, missing: IndexSet = []) -> NSAttributedString {
         if case let .fileList(files) = payload {
             let text = NSMutableAttributedString()

@@ -17,9 +17,12 @@ public extension QuickPanelState {
     }
 
     private nonisolated static func previewImage(_ bytes: Data) async throws -> CGImage {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        // Omitting the thumbnail size uses the full resolution with the same EXIF transform as the list.
+        let options = [kCGImageSourceShouldCache: false,
+                       kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
         guard let source = CGImageSourceCreateWithData(bytes as CFData, options),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { throw CocoaError(.fileReadCorruptFile) }
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw CocoaError(.fileReadCorruptFile) }
         return image
     }
 }
