@@ -63,6 +63,14 @@ struct AppLaunch {
         configuration.arguments = [option, String(getpid())]
         let app = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration)
         guard app.processIdentifier != getpid() else { throw CocoaError(.executableLoad) }
-        NSApp.terminate(nil)
+        requestTermination()
+    }
+
+    @MainActor
+    static func requestTermination(_ terminate: @escaping @MainActor @Sendable () -> Void = { NSApp.terminate(nil) }) {
+        // AppKit waits in a nested run loop for .terminateLater. Leave the main queue free for the shutdown task.
+        RunLoop.main.perform(inModes: [.default]) {
+            MainActor.assumeIsolated { terminate() }
+        }
     }
 }

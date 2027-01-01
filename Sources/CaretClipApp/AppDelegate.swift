@@ -32,7 +32,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 try await launch.waitForPreviousProcess()
                 instanceLock = try launch.claimInstance()
                 guard instanceLock != nil else {
-                    NSApp.terminate(nil)
+                    AppLaunch.requestTermination()
                     return
                 }
                 let app = try AppContainer(loginItem: loginItem, startedAt: startedAt)
@@ -50,7 +50,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 await app.warmup?.value
             } catch {
                 DiagnosticCategory.storage.log.error("Could not start application")
-                NSApp.terminate(nil)
+                AppLaunch.requestTermination()
             }
         }
     }

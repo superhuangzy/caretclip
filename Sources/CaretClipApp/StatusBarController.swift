@@ -85,7 +85,7 @@ final class StatusBarController: NSObject, NSWindowDelegate {
         case .checkUpdates:
             showSettings(.about)
             await app.updates.check()
-        case .quit: NSApp.terminate(nil)
+        case .quit: AppLaunch.requestTermination()
         }
     }
 

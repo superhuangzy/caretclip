@@ -28,6 +28,22 @@ import Testing
     #expect(AppLaunch(arguments: ["CaretClip", option, "124"]).previousPID == 124)
 }
 
+@MainActor @Test func terminationCanReceiveAnAsyncMainActorReply() async {
+    let completed = await withCheckedContinuation { continuation in
+        AppLaunch.requestTermination {
+            // Like AppKit after .terminateLater, pump events while waiting for the delegate's reply.
+            var replied = false
+            Task { @MainActor in replied = true }
+            let deadline = Date.now.addingTimeInterval(3)
+            while !replied, Date.now < deadline {
+                _ = RunLoop.main.run(mode: .default, before: deadline)
+            }
+            continuation.resume(returning: replied)
+        }
+    }
+    #expect(completed)
+}
+
 struct AdvancingClock: _Concurrency.Clock {
     typealias Duration = Swift.Duration
     let origin = ContinuousClock.now
