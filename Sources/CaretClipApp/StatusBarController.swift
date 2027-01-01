@@ -2,12 +2,13 @@ import AppKit
 import CaretClipCore
 
 @MainActor
-final class StatusBarController: NSObject, NSWindowDelegate {
+final class StatusBarController: NSObject, NSWindowDelegate, NSMenuDelegate {
     private let app: AppContainer
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let storage: StorageControls
     private var settings: SettingsWindowController?
     private var welcome: WelcomeWindowController?
+    private var activeMenu: StatusMenu?
     private var cancelAccess: Cancellation?
     private var cancelStorage: Cancellation?
 
@@ -50,41 +51,46 @@ final class StatusBarController: NSObject, NSWindowDelegate {
             return
         }
 
-        Task {
-            await app.refreshAccess()
-            showMenu(at: button)
-        }
+        app.refreshAccessibilitySync()
+        showMenu(at: button)
     }
 
     private func showMenu(at button: NSStatusBarButton) {
         let menu = StatusMenu(preferences: app.preferences, capture: app.capture.state, access: app.access,
                               updateVersion: app.updates.availableUpdate?.version, now: app.clock.now)
+        menu.delegate = self
         menu.onSelect = { [weak self] command in
-            Task { @MainActor in await self?.perform(command) }
+            self?.perform(command)
         }
-        let y = button.isFlipped ? button.bounds.maxY : button.bounds.minY
-        button.highlight(true)
-        defer { button.highlight(false) }
-        menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: y), in: button)
+        activeMenu = menu
+        item.menu = menu
+        button.performClick(nil)
     }
 
-    private func perform(_ command: StatusMenu.Command) async {
+    func menuDidClose(_ menu: NSMenu) {
+        if item.menu === menu { item.menu = nil }
+        Task { @MainActor [weak self] in
+            if self?.activeMenu === menu { self?.activeMenu = nil }
+        }
+    }
+
+    private func perform(_ command: StatusMenu.Command) {
         switch command {
         case .general: showSettings(.general)
         case .restart: app.restartForAccess()
         case .about: showSettings(.about)
         case .showHistory: app.showHistory()
-        case .pause: await app.capture.pause(.manual)
+        case .pause: Task { await app.capture.pause(.manual) }
         case let .pauseFor(minutes):
             let until = app.clock.now.addingTimeInterval(TimeInterval(minutes * 60))
-            await app.capture.pause(.timed(until: until))
-        case .ignoreNextCopy: await app.ignoreNextCopy()
-        case .resume: await app.capture.resume()
+            Task { await app.capture.pause(.timed(until: until)) }
+        case .ignoreNextCopy: Task { await app.ignoreNextCopy() }
+        case .resume: Task { await app.capture.resume() }
         case let .clear(scope): storage.clear(scope)
         case .settings: showSettings()
         case .checkUpdates:
             showSettings(.about)
-            await app.updates.check()
+            Task { await app.updates.check() }
         case .quit: AppLaunch.requestTermination()
         }
     }
@@ -101,8 +107,10 @@ final class StatusBarController: NSObject, NSWindowDelegate {
     private func present(_ controller: NSWindowController) {
         guard let window = controller.window else { return }
         window.delegate = self
-        NSApp.activate()
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        NSApp.activate(ignoringOtherApps: true)
         if window.isMiniaturized { window.deminiaturize(nil) }
+        window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         updatePolling()
     }

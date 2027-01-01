@@ -14,7 +14,7 @@ extension NSAlert {
         alert.window.defaultButtonCell = cancelButton.cell as? NSButtonCell
         let confirm = alert.addButton(withTitle: L10n.string(action))
         confirm.hasDestructiveAction = true
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn
     }
 
@@ -22,7 +22,7 @@ extension NSAlert {
         let alert = NSAlert()
         alert.messageText = L10n.string(key)
         alert.addButton(withTitle: L10n.string("action.ok"))
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 }

@@ -181,13 +181,21 @@ final class AppContainer {
         preferences.shouldWelcome(launchedAsLoginItem: loginItem.launchedAsLoginItem, relaunched: relaunched)
     }
 
-    func refreshAccess() async {
-        clipboardAccess = await capture.refreshAccess()
+    func refreshAccessibilitySync() {
         var current = preferences
         access = current.accessibility(axTrusted: accessibility.axTrusted, postEventAccess: accessibility.postEventAccess)
-        loginItem.refresh()
-        current.launchAtLogin = loginItem.status == .enabled
         if current != preferences { preferences = current }
+    }
+
+    func refreshAccess(includeLoginItem: Bool = true) async {
+        clipboardAccess = await capture.refreshAccess()
+        refreshAccessibilitySync()
+        if includeLoginItem {
+            loginItem.refresh()
+            var current = preferences
+            current.launchAtLogin = loginItem.status == .enabled
+            if current != preferences { preferences = current }
+        }
     }
 
     func togglePause() async {
@@ -232,7 +240,7 @@ final class AppContainer {
         let interval = opening ? ClipInterval.panelOpen.begin() : nil
         defer { interval?.end() }
         if opening {
-            await refreshAccess()
+            await refreshAccess(includeLoginItem: false)
             await capture.pollNow()
             guard !stopped else { return }
         }
