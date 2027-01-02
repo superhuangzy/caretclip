@@ -216,11 +216,11 @@ extension SystemKeyboardLayoutKeyCodeResolver {
         let flags = flags.intersection([.command, .shift, .option, .control])
         guard flags == .command || flags == [.command, .shift] else { return nil }
         let key = Int(code)
-        if key == kVK_ANSI_Equal || key == kVK_ANSI_KeypadEquals || key == kVK_ANSI_KeypadPlus { return .zoomIn }
+        if key == kVK_ANSI_KeypadEquals || key == kVK_ANSI_KeypadPlus || code == keyCode(for: "=") { return .zoomIn }
         if code == keyCode(for: "g") { return flags.contains(.shift) ? .previousMatch : .nextMatch }
         guard flags == .command else { return nil }
-        if key == kVK_ANSI_Minus || key == kVK_ANSI_KeypadMinus { return .zoomOut }
-        if key == kVK_ANSI_0 || key == kVK_ANSI_Keypad0 { return .resetZoom }
+        if key == kVK_ANSI_KeypadMinus || code == keyCode(for: "-") { return .zoomOut }
+        if key == kVK_ANSI_Keypad0 || code == keyCode(for: "0") { return .resetZoom }
         if code == keyCode(for: "y") { return .toggle }
         return nil
     }

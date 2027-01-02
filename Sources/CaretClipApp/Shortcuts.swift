@@ -33,31 +33,36 @@ enum AppShortcut: String, CaseIterable {
         return false
     }
 
-    @MainActor func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences) -> Bool {
+    @MainActor func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences,
+                           keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> Bool
+    {
         if let value {
-            let keyboard = SystemKeyboardLayoutKeyCodeResolver()
-            guard !Self.isTaken(value, in: preferences, excluding: self),
+            guard !Self.isTaken(value, in: preferences, keyboard: keyboard, excluding: self),
                   keyboard.sourceBinding(for: preferences.sourceShortcut) != value else { return false }
         }
         preferences[keyPath: binding] = value
         return true
     }
 
-    @MainActor static func recordSource(_ shortcut: SourceShortcut, in preferences: inout AppPreferences) -> SourceShortcutError? {
-        let keyboard = SystemKeyboardLayoutKeyCodeResolver()
+    @MainActor static func recordSource(_ shortcut: SourceShortcut, in preferences: inout AppPreferences,
+                                       keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> SourceShortcutError?
+    {
         if let value = keyboard.sourceBinding(for: shortcut) {
             let flags = value.shortcut.modifiers
             guard !flags.isDisjoint(with: [.command, .option, .control]) else { return .missingModifier }
-            if isTaken(value, in: preferences) || keyboard.isInputKey(value) { return .conflict }
+            if isTaken(value, in: preferences, keyboard: keyboard) || keyboard.isInputKey(value) { return .conflict }
         }
         preferences.sourceShortcut = shortcut
         return nil
     }
 
     @MainActor private static func isTaken(_ value: HotKeyBinding, in preferences: AppPreferences,
-                                           excluding action: AppShortcut? = nil) -> Bool
+                                           keyboard: SystemKeyboardLayoutKeyCodeResolver, excluding action: AppShortcut? = nil) -> Bool
     {
-        value.isPanelCommand || allCases.contains { $0 != action && preferences[keyPath: $0.binding] == value }
+        guard let code = CGKeyCode(exactly: value.carbonKeyCode) else { return true }
+        let flags = value.shortcut.modifiers
+        return keyboard.panelShortcut(code: code, flags: flags) != nil || keyboard.previewShortcut(code: code, flags: flags) != nil
+            || allCases.contains { $0 != action && preferences[keyPath: $0.binding] == value }
     }
 }
 
@@ -94,13 +99,6 @@ extension HotKeyBinding {
     @MainActor init?(event: NSEvent) {
         guard event.type == .keyDown, let shortcut = KeyboardShortcuts.Shortcut(event: event) else { return nil }
         self.init(shortcut)
-    }
-
-    @MainActor fileprivate var isPanelCommand: Bool {
-        guard let code = CGKeyCode(exactly: carbonKeyCode) else { return true }
-        let keyboard = SystemKeyboardLayoutKeyCodeResolver()
-        let flags = shortcut.modifiers
-        return keyboard.panelShortcut(code: code, flags: flags) != nil || keyboard.previewShortcut(code: code, flags: flags) != nil
     }
 
     fileprivate var shortcut: KeyboardShortcuts.Shortcut {

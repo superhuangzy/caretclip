@@ -213,6 +213,42 @@ import Testing
     #expect(preferences.sourceShortcut == .default)
 }
 
+@MainActor @Test func dvorakZoomCommandsFollowTheLayoutWhenRoutingAndRecording() async throws {
+    let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.Dvorak"] as CFDictionary
+    let layouts = TISCreateInputSourceList(filter, true).takeRetainedValue() as? [TISInputSource]
+    let keyboard = try SystemKeyboardLayoutKeyCodeResolver(layout: #require(layouts?.first))
+    try await AppServicesTests().withApp { app in
+        try await app.store.save(CapturedClip(payload: .plainText("test"), source: .unknown, copiedAt: .now))
+        app.panel.open()
+        try await app.panel.refresh(in: app.store)
+        app.panel.handle(.togglePreview)
+        let input = QuickPanelInput(panel: app.panel, keyboard: keyboard)
+        let commands: [(Int, NSEvent.ModifierFlags, PreviewShortcut)] = [
+            (kVK_ANSI_RightBracket, .command, .zoomIn), (kVK_ANSI_RightBracket, [.command, .shift], .zoomIn),
+            (kVK_ANSI_Quote, .command, .zoomOut), (kVK_ANSI_0, .command, .resetZoom),
+            (kVK_ANSI_KeypadPlus, .command, .zoomIn), (kVK_ANSI_KeypadMinus, .command, .zoomOut),
+        ]
+        for (code, flags, expected) in commands {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                      windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                                      isARepeat: false, keyCode: CGKeyCode(code)))
+            var command: PreviewShortcut?
+            #expect(input.handle(event, onShortcut: { command = $0 }))
+            #expect(command == expected)
+            var preferences = AppPreferences()
+            let binding = try #require(HotKeyBinding(event: event))
+            #expect(!AppShortcut.togglePause.record(binding, in: &preferences, keyboard: keyboard))
+            #expect(AppShortcut.recordSource(.custom(binding), in: &preferences, keyboard: keyboard) == .conflict)
+        }
+        for code in [kVK_ANSI_Equal, kVK_ANSI_Minus] {
+            #expect(keyboard.previewShortcut(code: CGKeyCode(code), flags: .command) == nil)
+            var preferences = AppPreferences()
+            let binding = HotKeyBinding(carbonKeyCode: code, carbonModifiers: cmdKey)
+            #expect(AppShortcut.togglePause.record(binding, in: &preferences, keyboard: keyboard))
+        }
+    }
+}
+
 @MainActor @Test func sourceAndGlobalBindingsCannotOverridePanelCommands() throws {
     let keyboard = SystemKeyboardLayoutKeyCodeResolver()
     let comma = try #require(keyboard.keyCode(for: ","))
@@ -220,13 +256,16 @@ import Testing
     let next = try #require(keyboard.keyCode(for: "n", command: false))
     let preview = try #require(keyboard.keyCode(for: "y"))
     let match = try #require(keyboard.keyCode(for: "g"))
+    let minus = try #require(keyboard.keyCode(for: "-"))
+    let equal = try #require(keyboard.keyCode(for: "="))
+    let zero = try #require(keyboard.keyCode(for: "0"))
     let commandOnly = [
         Int(comma), kVK_Return, kVK_ANSI_KeypadEnter, kVK_UpArrow, kVK_DownArrow, Int(preview),
-        kVK_ANSI_Minus, kVK_ANSI_KeypadMinus, kVK_ANSI_0, kVK_ANSI_Keypad0,
+        Int(minus), kVK_ANSI_KeypadMinus, Int(zero), kVK_ANSI_Keypad0,
     ]
     let withOrWithoutShift = [
         kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9,
-        Int(match), kVK_ANSI_Equal, kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadPlus,
+        Int(match), Int(equal), kVK_ANSI_KeypadEquals, kVK_ANSI_KeypadPlus,
     ]
     for (codes, flags) in [(commandOnly + withOrWithoutShift, cmdKey), (withOrWithoutShift, cmdKey | shiftKey),
                            ([Int(next), Int(pin)], controlKey), ([Int(pin), kVK_Delete, kVK_UpArrow, kVK_DownArrow], optionKey),
