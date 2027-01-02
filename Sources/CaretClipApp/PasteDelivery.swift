@@ -3,13 +3,19 @@ import CaretClipCore
 
 @MainActor
 struct SystemKeyboardLayoutKeyCodeResolver: KeyboardLayoutKeyCodeResolver {
+    private let layout: TISInputSource?
+
+    init(layout: TISInputSource? = nil) {
+        self.layout = layout
+    }
+
     func pasteKeyCode() -> CGKeyCode? {
         keyCode(for: "v")
     }
 
     @MainActor
     func keyCode(for character: Character, command: Bool = true) -> CGKeyCode? {
-        if let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+        if let current = layout ?? TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
            let key = keyCode(for: character, layout: current, command: command) { return key }
         guard let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() else { return nil }
         return keyCode(for: character, layout: ascii, command: command)
