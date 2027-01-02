@@ -52,11 +52,16 @@
 "menu.minimize" = "最小化";
 "menu.zoom" = "缩放";
 
-"panel.search" = "搜索剪贴板历史（支持拼音）…";
+"panel.search" = "搜索历史（支持拼音、app:）…";
+"panel.searchInSource" = "在此来源内搜索…";
+"panel.clearSource" = "清除来源筛选";
 "panel.empty" = "暂无剪贴板记录";
 "panel.emptyHint" = "复制任意文本、图片或文件后将自动出现在这里。";
 "panel.noMatches" = "未找到匹配「%@」的记录";
 "panel.clearSearchHint" = "（按 Esc 清除搜索）";
+"panel.clearSourceHint" = "（按 Esc 清除筛选）";
+"panel.emptySource" = "暂无来自「%@」的记录";
+"panel.emptyFilters" = "当前筛选下暂无记录";
 "panel.emptyCategory" = "当前分类下暂无记录";
 "panel.emptyPinned" = "暂无置顶记录（选中任意条目按 ⌥P 置顶）";
 "panel.paused" = "已暂停记录剪贴板";
@@ -93,6 +98,11 @@
 "panel.imageWide" = "超宽";
 "panel.imageTransparent" = "透明";
 "panel.unknownSource" = "未知来源";
+"panel.currentApp" = "仅看当前应用：%@";
+"panel.allSources" = "全部来源";
+"panel.filterBySource" = "按来源筛选";
+"panel.filteredBySource" = "按来源筛选：%@";
+"panel.filterByApp" = "点击按「%@」筛选";
 "panel.matchPinyin" = "拼音";
 "panel.matchInitials" = "首字母";
 "panel.matchSource" = "应用";
@@ -135,6 +145,14 @@
 "behavior.togglePause" = "暂停或恢复记录";
 "behavior.ignoreNextCopy" = "仅忽略下一次复制";
 "behavior.shortcutConflict" = "此快捷键已被占用，请选择其他快捷键。";
+"behavior.panelShortcuts" = "面板内快捷键";
+"behavior.panelShortcutsHint" = "仅在面板打开时生效，不占用全局热键。";
+"behavior.currentApp" = "仅看当前前台应用";
+"behavior.recordShortcut" = "录制快捷键";
+"behavior.pressShortcut" = "请按快捷键…";
+"behavior.clearShortcut" = "清空快捷键";
+"behavior.resetDefault" = "恢复默认";
+"behavior.missingModifier" = "请至少包含一个修饰键（⌘、⌥ 或 ⌃）。";
 "behavior.holdToCycle" = "按住修饰键连续切换记录";
 "behavior.holdToCycleHint" = "按住修饰键并重复按主键来切换记录，松开修饰键即可粘贴。";
 "behavior.placement" = "面板位置";
@@ -148,8 +166,8 @@
 "behavior.copyOnlyHint" = "按 ⌘↵ 可单次粘贴。";
 "behavior.moveToTop" = "复用移至顶部";
 "behavior.preview" = "侧边预览";
-"behavior.spaceAndHover" = "空格键或悬停";
-"behavior.spaceOnly" = "仅空格键";
+"behavior.spaceAndHover" = "键盘或悬停";
+"behavior.spaceOnly" = "仅键盘（空格 / ⌘Y）";
 
 "storage.maxCount" = "条数上限";
 "storage.retention" = "保留期限";

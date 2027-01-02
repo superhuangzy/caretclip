@@ -24,9 +24,14 @@ public struct ClipSearchResults: Equatable, Sendable {
     public let hits: [ClipMatch]
     public let counts: [ClipFilter: Int]
     var isProvisionalEmpty = false
+    var sourceIsEmpty = false
+
+    fileprivate static let emptySource = Self(
+        hits: [], counts: Dictionary(uniqueKeysWithValues: ClipFilter.allCases.map { ($0, 0) }), sourceIsEmpty: true
+    )
 
     fileprivate var prefix: Self {
-        Self(hits: hits, counts: counts, isProvisionalEmpty: hits.isEmpty)
+        Self(hits: hits, counts: counts, isProvisionalEmpty: hits.isEmpty, sourceIsEmpty: sourceIsEmpty)
     }
 }
 
@@ -68,6 +73,7 @@ public extension ClipStore {
         try Task.checkCancellation()
         let arena = try searchArena ?? database.read { db in try SearchArena(db, firstPage: true) }
         let sourceMatches = arena.sources.matching(query)
+        if sourceMatches?.contains(true) == false { return .emptySource }
         return arena.search(query, sourceMatches: sourceMatches, filter: filter, limit: max(0, limit),
                             now: clock.now.timeIntervalSinceReferenceDate, serial: serial).page
     }
@@ -118,9 +124,13 @@ public extension ClipStore {
             let revision = searchRevision
             let now = clock.now.timeIntervalSinceReferenceDate
             let sourceMatches = arena.sources.matching(query)
+            if sourceMatches?.contains(true) == false {
+                continuation.yield(.emptySource)
+                return
+            }
             let hot = arena.search(query, sourceMatches: sourceMatches, filter: filter, limit: max(0, limit), now: now)
             let page = hot.page
-            guard sourceMatches?.contains(true) != false, let pattern = query.trigramPattern else {
+            guard let pattern = query.trigramPattern else {
                 continuation.yield(page)
                 return
             }

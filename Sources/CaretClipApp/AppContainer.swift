@@ -31,6 +31,7 @@ final class AppContainer {
     let capture: CaptureCoordinator
     let paste: PasteCoordinator
     let panel: QuickPanelState
+    private let workspace: any WorkspaceMonitor
     private let shortcuts = GlobalShortcuts()
     private let savePreferences: (AppPreferences) -> Void
     private let startedAt: Date
@@ -91,7 +92,7 @@ final class AppContainer {
 
     init(loginItem: any LoginItemClient, startedAt: Date, preferences: AppPreferences, updates: any UpdateCheckingService,
          store: ClipStore, pasteboard: any PasteboardClient, accessibility: any AccessibilityProbe,
-         savePreferences: @escaping (AppPreferences) -> Void)
+         workspace: (any WorkspaceMonitor)? = nil, savePreferences: @escaping (AppPreferences) -> Void)
     {
         self.loginItem = loginItem
         self.startedAt = startedAt
@@ -99,10 +100,11 @@ final class AppContainer {
         self.updates = updates
         self.store = store
         self.accessibility = accessibility
+        self.workspace = workspace ?? SystemWorkspaceMonitor(pasteboard: pasteboard)
         self.savePreferences = savePreferences
         let pipeline = CapturePipeline(pasteboard: pasteboard, clock: clock)
         capture = CaptureCoordinator(
-            pipeline: pipeline, workspace: SystemWorkspaceMonitor(pasteboard: pasteboard),
+            pipeline: pipeline, workspace: self.workspace,
             scheduler: scheduler, power: SystemPowerActivityController()
         ) { [store] clip in
             do {
@@ -233,13 +235,14 @@ final class AppContainer {
 
     func sendPanelEvent(_ event: PanelEvent) {
         guard !stopped else { return }
+        let host = event == .modifiersReleased ? nil : workspace.frontmostApplication
         panelEvents.enqueue { [self] in
             guard !stopped else { return }
-            await handlePanelEvent(event)
+            await handlePanelEvent(event, host: host)
         }
     }
 
-    private func handlePanelEvent(_ event: PanelEvent) async {
+    private func handlePanelEvent(_ event: PanelEvent, host: ClipSource?) async {
         let opening = !panel.isVisible && event != .modifiersReleased
         let interval = opening ? ClipInterval.panelOpen.begin() : nil
         defer { interval?.end() }
@@ -252,10 +255,10 @@ final class AppContainer {
         switch event {
         case .show:
             guard !panel.isVisible else { return }
-            panel.open(pointer: NSEvent.mouseLocation, preferences: preferences)
+            panel.open(pointer: NSEvent.mouseLocation, preferences: preferences, host: host)
             effect = .open
         case .hotKeyDown:
-            effect = panel.hotKeyDown(pointer: NSEvent.mouseLocation, preferences: preferences)
+            effect = panel.hotKeyDown(pointer: NSEvent.mouseLocation, preferences: preferences, host: host)
         case .modifiersReleased:
             let input = panelInput()
             effect = panel.modifiersReleased(hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
