@@ -81,22 +81,24 @@ struct SourceTable: Sendable {
         aliases[index]?.record(rowID: rowID, activity: activity)
     }
 
+    enum Removal { case complete, needsActivityRefresh }
+
     /// Only deleting the newest reference of a surviving name needs a scan for its predecessor.
-    mutating func remove(_ compact: UInt16, rowID: Int64) -> Bool {
-        guard let index = index(compact, rowID: rowID) else { return false }
+    mutating func remove(_ compact: UInt16, rowID: Int64) -> Removal {
+        guard let index = index(compact, rowID: rowID) else { return .complete }
         if compact == .max { overflow[rowID] = nil }
         aliases[index]?.count -= 1
-        guard let alias = aliases[index] else { return false }
+        guard let alias = aliases[index] else { return .complete }
         if alias.count == 0 {
             identities[alias.bundleID]?[alias.name] = nil
             if identities[alias.bundleID]?.isEmpty == true { identities[alias.bundleID] = nil }
             aliases[index] = nil
             free.append(index)
-            return false
+            return .complete
         }
-        guard alias.latest.rowID == rowID else { return false }
+        guard alias.latest.rowID == rowID else { return .complete }
         aliases[index]?.latest = (-.infinity, .min)
-        return true
+        return .needsActivityRefresh
     }
 
     var groups: [SourceGroup] {

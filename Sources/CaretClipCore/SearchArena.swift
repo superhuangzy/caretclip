@@ -117,7 +117,7 @@ struct SearchArena: Sendable {
         var needsRefresh = false
         slots.removeAll { slot in
             guard removed.contains(slot.id) else { return false }
-            if sources.remove(slot.sourceIndex, rowID: slot.rowID) { needsRefresh = true }
+            if sources.remove(slot.sourceIndex, rowID: slot.rowID) == .needsActivityRefresh { needsRefresh = true }
             let range = slot.start ..< slot.source.upperBound
             for index in range { bytes[index] = 0 }
             unused += range.count
@@ -253,7 +253,12 @@ struct SearchArena: Sendable {
         return combined.page
     }
 
-    func search(_ query: SearchQuery, sourceMatches: [Bool]?, filter: ClipFilter, limit: Int, now: Double, serial: Bool = false) -> RankedResults {
+    func search(_ query: SearchQuery, filter: ClipFilter, limit: Int, now: Double,
+                serial: Bool = false) -> (ranked: RankedResults, sourceMatches: [Bool]?)?
+    {
+        let sourceMatches = sources.matching(query)
+        if sourceMatches?.contains(true) == false { return nil }
+        let limit = max(0, limit)
         @Sendable func scan(_ range: Range<Int>) -> RankedResults {
             var result = RankedResults(filter: filter, limit: limit)
             var fuzzy = FuzzyMatcher()
@@ -269,17 +274,18 @@ struct SearchArena: Sendable {
             }
             return result
         }
-        guard !serial, slots.count >= 4000 else { return scan(slots.indices) }
+        guard !serial, slots.count >= 4000 else { return (scan(slots.indices), sourceMatches) }
         let parts = OSAllocatedUnfairLock(initialState: Array(repeating: RankedResults(filter: filter, limit: limit), count: 4))
         DispatchQueue.concurrentPerform(iterations: 4) { shard in
             let part = scan(shard * slots.count / 4 ..< (shard + 1) * slots.count / 4)
             parts.withLock { $0[shard] = part }
         }
         // Merge newest rows first so records with the same score usually already follow the tie-break order.
-        return parts.withLock { results in
+        let ranked = parts.withLock { results in
             var result = results.removeLast()
             for part in results.reversed() { result.merge(part) }
             return result
         }
+        return (ranked, sourceMatches)
     }
 }
