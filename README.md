@@ -19,21 +19,37 @@ Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find
 
 | Key | Action |
 | --- | --- |
-| ↑ / ↓ or Tab | Select a Clip or cycle through filters |
+| ↑ / ↓ or ⌃P / ⌃N | Select the previous or next Clip |
 | ⌘↑ / ⌘↓ or Home / End | Jump to the first or last Clip |
+| Tab / ⇧Tab | Cycle forward or backward through All, Text, Images, Files and Pinned |
+| ⌥A | Toggle the source filter for the app you were using when the panel opened |
+| ⌘Y | Toggle the side preview, even while searching |
 | Space with an empty search | Tap to toggle preview, hold to peek |
+| ⌘G / ⇧⌘G | Jump to the next or previous match in a text or file preview |
+| ⌥↑ / ⌥↓ or Page Up / Page Down | Scroll the preview by a step or a page |
+| ⌘= or ⇧⌘= / ⌘- / ⌘0 | Zoom in, zoom out or switch between Fit and detail in an image preview |
 | Enter / ⇧Enter | Paste as copied or as plain text. For files, ⇧Enter inserts the original paths |
-| ⌘C | Copy the selected Clip, or selected text if highlighted |
+| ⌘1–9 / ⇧⌘1–9 | Use the numbered Clip as copied or as plain text |
+| ⌘Enter | Paste once when the default action is Copy Only |
+| ⌘C | Copy selected text in the search field or preview, otherwise copy the selected Clip |
 | ⌥P / ⌥⌫ | Pin, unpin, or delete the selected Clip (pinned Clips ask for confirmation) |
-| Esc | Cancel composition or a pending deletion, close the preview, clear the search, then dismiss the panel |
+| ⌘, | Open Settings |
+| ⌫ with an empty search | Remove the source chip |
+| Esc | Step back one layer at a time through text composition or the character picker, deletion confirmation, preview, search text, source chip and panel |
 
-## Planned for v1.1
+## Filter by app
 
-- **Filter by app.** Try `app:safari invoice`, choose a source from the menu, or click the app name in the footer. Press **⌥A** to filter by the app you were using when you opened the panel. Press it again to clear that filter.
-- **Jump to a match.** Results highlight matching text, Pinyin, paths and app names. Press **⌘Y** while searching to preview the first match, then **⌘G** or **⇧⌘G** to move forward or back.
-- **Read screenshots.** Choose **Images** for larger thumbnails. Tall screenshots open at the top. Double-click, use the zoom buttons, press **⌘= / ⌘- / ⌘0**, or hold **⌘** while scrolling. Drag to pan. Pinch gestures stay with the active app.
+Try `app:safari invoice`, `app:"Visual Studio Code" error` or `app:unknown`. A name, Pinyin, initials or part of a bundle identifier can match several apps. The last `app:` wins. To pick one app, open **Filter by Source** beside the result count, click the selected Clip’s app name in the footer, or press **⌥A**. Duplicate Clips keep their first source.
 
-With a source selected, **Esc** clears the search text before it clears the source. **⌫** in an empty search field removes the source. Closing the panel resets both filters. You can change **⌥A** in **Settings → Behavior & Shortcuts**. [v1.1.0 release notes draft](docs/releases/v1.1.0.md)
+Picking a source replaces typed `app:` filters and keeps the other words. Typing a new, nonempty `app:` value replaces the chip. Choose **All Sources** to clear the source. You can combine a source with a category. Closing the panel resets the search and both filters.
+
+With the default shortcut, hold **⇧⌘** and press **V** repeatedly to cycle through Clips. Release the modifiers to paste. Changing the search or a filter while cycling cancels that paste.
+
+## Preview a match or screenshot
+
+Results highlight text, Pinyin matches, paths and app names. Long Clips show the surrounding text. Press **⌘Y** to open a locked preview at the first match. It follows the selection. **⌘G** and **⇧⌘G** wrap through up to 1,000 matches. Space inserts a space whenever the field contains text, even just `app:`. To turn off hover previews, choose **Settings → Behavior & Shortcuts → Side Preview → Keyboard Only (Space / ⌘Y)**.
+
+Choose **Images** for wider thumbnails. Long screenshots open at the top, fitted to the width. Scroll or drag to pan. Use the toolbar, keyboard or **⌘** with a scroll wheel or two-finger scroll to zoom up to 400%. Double-click, click the percentage or press **⌘0** to switch between Fit and 100% (200% when Fit is already near 100%). Trackpad pinch and smart zoom stay with the active app.
 
 ## Install
 
@@ -47,7 +63,11 @@ brew install --cask superhuangzy/tap/caretclip
 
 ### First launch on macOS 15 Sequoia
 
-The initial release is ad-hoc signed and lacks Apple notarization. If macOS blocks the first launch, confirm you trust the download, then go to **System Settings → Privacy & Security → Open Anyway** for CaretClip and confirm **Open**. [Apple’s instructions](https://support.apple.com/en-us/102445)
+CaretClip uses an ad-hoc signature and lacks Apple notarization. If macOS blocks the first launch, confirm you trust the download, then go to **System Settings → Privacy & Security → Open Anyway** for CaretClip and confirm **Open**. [Apple’s instructions](https://support.apple.com/en-us/102445)
+
+### Upgrading from v1.0.x
+
+Your history, pins and global shortcuts carry over, including shortcuts you cleared. An existing global shortcut can still take precedence over **⌥A**, **⌘Y** or **⌘G**. To resolve a conflict, change the binding in **Settings → Behavior & Shortcuts**. Under **Panel Shortcuts**, record, clear or reset **Filter to Current App**. It works only while the panel is open. CaretClip checks for conflicts when you set or reset a shortcut and keeps the previous binding if the new one conflicts. [v1.1.0 release notes](docs/releases/v1.1.0.md)
 
 To update, replace the app from a new DMG or run `brew upgrade --cask superhuangzy/tap/caretclip`. A new local signature can invalidate Accessibility access. If auto-paste stops working, use **CaretClip → Settings → General → Reset & Open System Settings**, enable CaretClip again under Accessibility, then choose **Restart Now** if prompted.
 

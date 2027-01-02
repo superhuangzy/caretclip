@@ -109,6 +109,7 @@ struct PreviewTextTests {
         #expect(try renderedColors(view).keys.sorted() == [0, 1, 2, 4, 14])
         scroll.jump(.nextMatch)
         #expect(scroll.matchCount == "2/2")
+        #expect(scroll.matchDescription == L10n.string("panel.matchCount", 2, "2"))
         let colors = try renderedColors(view)
         #expect(colors.keys.sorted() == [0, 1, 2, 4, 14])
         #expect(scroll.contentView.bounds.minY == 0)
@@ -119,6 +120,7 @@ struct PreviewTextTests {
 
         scroll.highlight(PreviewHighlights(view.string, freeText: "x"))
         #expect(scroll.matchCount == "1/1000+")
+        #expect(scroll.matchDescription == L10n.string("panel.matchCount", 1, "1000+"))
         scroll.jump(.previousMatch)
         #expect(scroll.matchCount == "1000/1000+")
         #expect(scroll.contentView.bounds.minY > 0)

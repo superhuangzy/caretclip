@@ -93,6 +93,7 @@ struct ImagePreviewViewTests {
             panel.handle(.togglePreview)
             let scroll = try await show(tall.id, in: preview)
             let fit = scroll.magnification
+            #expect(scroll.zoomDescription == L10n.string("panel.zoomLevel", scroll.zoomPercent, 100))
             let clip = scroll.contentView
             scroll.scrollPreview(up: false, page: true)
             #expect(abs(clip.bounds.minY - clip.bounds.height * 0.85) < 1)
