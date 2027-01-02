@@ -74,6 +74,23 @@ func hdrPreviewDecodesToSDRWithOrWithoutRotation(orientation: Int) async throws 
     #expect(preview.cgImage.bitsPerComponent == 8)
 }
 
+@Test(.serialized, arguments: [1, 6])
+func sixteenBitSDRPreviewsRespectTheByteBudgetWithOrWithoutRotation(orientation: Int) async throws {
+    let bytes = try autoreleasepool {
+        try encodedImage("public.png", width: 5000, height: 3601, orientation: orientation, depth: 16, alpha: .premultipliedLast)
+    }
+    let source = try #require(CGImageSourceCreateWithData(bytes as CFData, nil))
+    let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    try #require(properties[kCGImagePropertyDepth] as? Int == 16)
+    let preview = try await PreviewImage.decode(bytes)
+    let size = orientation == 1 ? CGSize(width: 5000, height: 3601) : CGSize(width: 3601, height: 5000)
+    #expect(preview.originalPixelSize == size)
+    let image = preview.cgImage
+    #expect(CGSize(width: image.width, height: image.height) == size)
+    #expect(preview.hasAlpha)
+    #expect(image.bytesPerRow <= 144_000_000 / image.height)
+}
+
 @Test func largePreviewLimitsOnlyTheTextureTo36MillionPixels() async throws {
     let bytes = try encodedImage("public.png", width: 7000, height: 7000)
     let preview = try await PreviewImage.decode(bytes)

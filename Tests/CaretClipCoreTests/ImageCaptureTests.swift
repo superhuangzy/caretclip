@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 
-func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation: Int = 1,
+func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation: Int = 1, depth: Int = 8,
                   space: CGColorSpace = CGColorSpaceCreateDeviceRGB(), alpha: CGImageAlphaInfo = .noneSkipLast) throws -> Data
 {
     if type == "public.webp" || type == "public.heic" {
@@ -12,8 +12,8 @@ func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation
         return try Data(contentsOf: url)
     }
     let context = try #require(CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: space, bitmapInfo: alpha.rawValue
+        data: nil, width: width, height: height, bitsPerComponent: depth, bytesPerRow: 0,
+        space: space, bitmapInfo: alpha.rawValue | (depth == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0)
     ))
     let image = try #require(context.makeImage())
     let data = NSMutableData()

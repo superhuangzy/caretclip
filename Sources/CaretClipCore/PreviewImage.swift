@@ -66,6 +66,18 @@ private actor PreviewDecoder {
         try Task.checkCancellation()
         guard let image, image.width > 0, image.height > 0, image.width <= budget / image.height
         else { throw CocoaError(.fileReadCorruptFile) }
-        return PreviewImage(cgImage: image, originalPixelSize: original)
+        let preview = PreviewImage(cgImage: image, originalPixelSize: original)
+        let rowBudget = budget * 4 / image.height
+        guard image.bytesPerRow > rowBudget else { return preview }
+
+        // ImageIO can preserve 16-bit SDR samples even when decoding to SDR.
+        let alpha: CGImageAlphaInfo = preview.hasAlpha ? .premultipliedLast : .noneSkipLast
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: alpha.rawValue)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        try Task.checkCancellation()
+        guard let converted = context.makeImage(), converted.bytesPerRow <= rowBudget else { throw CocoaError(.fileReadCorruptFile) }
+        return PreviewImage(cgImage: converted, originalPixelSize: original)
     }
 }
