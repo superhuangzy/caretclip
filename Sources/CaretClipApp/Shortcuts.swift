@@ -193,6 +193,49 @@ struct ShortcutRecorder: View {
     }
 }
 
+@MainActor @Observable
+final class SourceShortcutRecorder {
+    private var monitor: Any?
+    private var suspended: [KeyboardShortcuts.Name] = []
+    var isRecording: Bool { monitor != nil }
+    var error: SourceShortcutError?
+
+    func start(in app: AppContainer) {
+        guard !isRecording else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            guard event.type == .keyDown else {
+                stop()
+                return event
+            }
+            if event.isARepeat { return nil }
+            if event.keyCode == kVK_Escape, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
+                stop()
+            } else if let binding = HotKeyBinding(event: event) {
+                save(.custom(binding), in: app)
+            }
+            return nil
+        }
+        guard isRecording else { return }
+        // Let a conflicting global key reach this local recorder instead of running its action.
+        suspended = AppShortcut.allCases.map(\.name).filter(KeyboardShortcuts.isEnabled(for:))
+        KeyboardShortcuts.disable(suspended)
+    }
+
+    func stop() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        KeyboardShortcuts.enable(suspended)
+        suspended = []
+    }
+
+    func save(_ value: SourceShortcut, in app: AppContainer) {
+        stop()
+        error = AppShortcut.recordSource(value, in: &app.preferences)
+    }
+}
+
 #if canImport(KeyboardShortcutsCLT)
     private struct CocoaRecorder: NSViewRepresentable {
         let name: KeyboardShortcuts.Name

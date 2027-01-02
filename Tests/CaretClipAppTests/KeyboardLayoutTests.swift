@@ -144,6 +144,47 @@ import Testing
     #expect(try HotKeyBinding(event: event(.keyUp, [.control, .option])) == nil)
 }
 
+@MainActor @Test func panelShortcutRecordingRollsBackConflictsAndRestoresGlobalHandling() async throws {
+    try await AppServicesTests().withApp { app in
+        let application = NSApplication.shared
+        let window = PanelWindow()
+        let recorder = SourceShortcutRecorder()
+        let pause = AppShortcut.togglePause.name
+        let previous = pause.shortcut
+        defer {
+            recorder.stop()
+            pause.shortcut = previous
+        }
+        pause.shortcut = KeyboardShortcuts.Shortcut(.j, modifiers: [.option, .control])
+        KeyboardShortcuts.enable(pause)
+        app.preferences.pauseShortcut = HotKeyBinding(carbonKeyCode: kVK_ANSI_J, carbonModifiers: optionKey | controlKey)
+        @MainActor func record(_ code: Int, _ flags: NSEvent.ModifierFlags) throws {
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                                      windowNumber: window.windowNumber, context: nil, characters: "",
+                                                      charactersIgnoringModifiers: "", isARepeat: false, keyCode: CGKeyCode(code)))
+            recorder.start(in: app)
+            application.sendEvent(event)
+            #expect(!recorder.isRecording)
+            #expect(KeyboardShortcuts.isEnabled(for: pause))
+        }
+        try record(kVK_ANSI_K, [.option, .control])
+        let original = app.preferences
+        #expect(original.sourceShortcut == .custom(HotKeyBinding(carbonKeyCode: kVK_ANSI_K, carbonModifiers: optionKey | controlKey)))
+        try record(kVK_ANSI_J, [.option, .control])
+        #expect(recorder.error == .conflict && app.preferences == original)
+        try record(kVK_ANSI_B, [])
+        #expect(recorder.error == .missingModifier && app.preferences == original)
+        recorder.save(.disabled, in: app)
+        #expect(recorder.error == nil && app.preferences.sourceShortcut == .disabled)
+        app.preferences.pauseShortcut = app.keyboard.sourceBinding(for: .default)
+        recorder.save(.default, in: app)
+        #expect(recorder.error == .conflict && app.preferences.sourceShortcut == .disabled)
+        app.preferences.pauseShortcut = nil
+        recorder.save(.default, in: app)
+        #expect(recorder.error == nil && app.preferences.sourceShortcut == .default)
+    }
+}
+
 @MainActor @Test func sourceShortcutRequiresAModifierAndLeavesTextEditingToTheField() throws {
     var preferences = AppPreferences()
     for code in [kVK_ANSI_J, kVK_ANSI_5, kVK_ANSI_Keypad5, kVK_Space, kVK_LeftArrow, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape] {

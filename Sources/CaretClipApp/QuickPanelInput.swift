@@ -21,6 +21,44 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         return (editor?.hasMarkedText() == true, picker)
     }
 
+    var acceptsActions: Bool {
+        let input = composition
+        return panel.isVisible && !input.hasMarkedText && !input.characterPickerVisible
+    }
+
+    func chooseSource(_ source: ClipSource?, toggle: Bool = false) {
+        guard acceptsActions else { return }
+        let previous = panel.searchQuery
+        if toggle, let source { panel.toggleSource(source) } else { panel.setSource(source) }
+        updateQuery(from: previous)
+        focus()
+    }
+
+    func sourceMenu(_ groups: [SourceGroup]) -> NSMenu {
+        let menu = NSMenu(title: L10n.string("panel.filterBySource"))
+        func add(_ title: String, _ source: ClipSource?, selected: Bool = false) {
+            let item = menu.addItem(withTitle: title, action: #selector(selectSource), keyEquivalent: "")
+            item.target = self
+            item.representedObject = source
+            item.state = selected ? .on : .off
+        }
+        if let host = panel.host { add(L10n.string("panel.currentApp", host.panelName), host) }
+        add(L10n.string("panel.allSources"), nil, selected: panel.source == nil && panel.searchQuery.sourceValue == nil)
+        if !groups.isEmpty { menu.addItem(.separator()) }
+        let names = Dictionary(grouping: groups, by: \.source.panelName)
+        for group in groups {
+            var name = group.source.panelName
+            if names[name]?.count != 1, let id = group.source.bundleID { name += " — \(id)" }
+            let selected = panel.source.map { $0.bundleID == group.source.bundleID } ?? false
+            add("\(name)  (\(group.count))", group.source, selected: selected)
+        }
+        return menu
+    }
+
+    @objc private func selectSource(_ item: NSMenuItem) {
+        chooseSource(item.representedObject as? ClipSource)
+    }
+
     func makeField() -> NSTextField {
         let field = SearchField(frame: .zero)
         field.isBordered = false
@@ -30,6 +68,7 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         field.font = .systemFont(ofSize: 13.5)
         field.maximumNumberOfLines = 1
         field.usesSingleLineMode = true
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.contentType = NSTextContentType(rawValue: "CaretClip.historyQuery")
         field.placeholderString = L10n.string("panel.search")
         field.delegate = self
@@ -38,8 +77,17 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
     }
 
     func focus() {
-        field?.window?.makeFirstResponder(field)
+        if editor == nil { field?.window?.makeFirstResponder(field) }
         configureEditor()
+    }
+
+    private func updateQuery(from previous: SearchQuery) {
+        guard let field, previous.raw != panel.query else { return }
+        let selection = editor?.selectedRange()
+        field.stringValue = panel.query
+        if let selection, previous.freeText == panel.query {
+            editor?.setSelectedRange(previous.selectionInFreeText(selection))
+        }
     }
 
     func reset() {
@@ -74,9 +122,11 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
     @discardableResult
     func send(_ key: QuickPanelKey, marked: Bool = false) -> Bool {
         let guardState = composition
+        let previous = panel.searchQuery
         let effect = panel.handle(key, hasMarkedText: marked || guardState.hasMarkedText,
                                   characterPickerVisible: guardState.characterPickerVisible, pointer: NSEvent.mouseLocation)
         guard effect != .passThrough else { return false }
+        updateQuery(from: previous)
         onEffect?(effect)
         return true
     }
@@ -213,13 +263,14 @@ private final class SearchField: NSTextField {
 
 struct PanelSearchField: NSViewRepresentable {
     let input: QuickPanelInput
-    let query: String
+    let query: SearchQuery
 
     func makeNSView(context _: Context) -> NSTextField { input.makeField() }
 
     func updateNSView(_ field: NSTextField, context _: Context) {
-        if input.editor?.hasMarkedText() != true, field.stringValue != query {
-            field.stringValue = query
-        }
+        guard input.editor?.hasMarkedText() != true else { return }
+        let placeholder = L10n.string(query.selectedSource == nil ? "panel.search" : "panel.searchInSource")
+        if field.placeholderString != placeholder { field.placeholderString = placeholder }
+        if field.stringValue != query.raw { field.stringValue = query.raw }
     }
 }

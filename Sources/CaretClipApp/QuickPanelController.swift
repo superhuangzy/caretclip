@@ -16,7 +16,10 @@ final class QuickPanelController {
     private var observations: [NSObjectProtocol] = []
     private var search: Task<Void, Never>?
     private var action: Task<Void, Never>?
+    private var sourceMenu: NSMenu?
+    private var loadingMenu: Task<Void, Never>?
     private var searchRevision = 0
+    @ObservationIgnored private var highlights = RowHighlightCache()
 
     init(app: AppContainer) {
         self.app = app
@@ -126,6 +129,10 @@ final class QuickPanelController {
 
     func dismiss(cancelAction: Bool = true) {
         generation += 1
+        loadingMenu?.cancel()
+        loadingMenu = nil
+        sourceMenu?.cancelTracking()
+        sourceMenu = nil
         if cancelAction {
             app.panelEvents.cancelPending()
             action?.cancel()
@@ -144,12 +151,40 @@ final class QuickPanelController {
         window.orderOut(nil)
         placement = nil
         firstPage = [:]
+        highlights.removeAll()
+    }
+
+    func rowRequest(for hit: ClipMatch) -> RowHighlightCache.Key? {
+        let query = state.searchQuery
+        guard query.hasFreeTerms else { return nil }
+        return RowHighlightCache.Key(id: hit.id, freeText: query.freeText, channel: hit.channel, sourceFiltered: query.hasSourceFilter)
+    }
+
+    func highlight(_ clip: Clip, for key: RowHighlightCache.Key, update: (RowHighlight) -> Void) async {
+        let query = state.searchQuery
+        guard !Task.isCancelled, state.isVisible, clip.id == key.id,
+              query.freeText == key.freeText, query.hasSourceFilter == key.sourceFiltered else { return }
+        if let cached = highlights[key] {
+            update(cached)
+            return
+        }
+        let revision = state.queryRevision
+        var row = await key.highlight(clip)
+        guard !Task.isCancelled, revision == state.queryRevision else { return }
+        if row.needsPlainText {
+            update(row)
+            guard let text = try? await app.store.loadPlainText(clip.id), !Task.isCancelled, revision == state.queryRevision else { return }
+            row = await key.highlight(clip, plainText: text)
+            guard !Task.isCancelled, revision == state.queryRevision else { return }
+        }
+        highlights[key] = row
+        update(row)
     }
 
     private func checkFocus() {
         guard state.isVisible else { return }
         Task { @MainActor [weak self, generation] in
-            guard let self, self.generation == generation, !window.isKeyWindow, !preview.window.isKeyWindow,
+            guard let self, self.generation == generation, sourceMenu == nil, !window.isKeyWindow, !preview.window.isKeyWindow,
                   !input.composition.characterPickerVisible else { return }
             dismiss()
         }
@@ -158,14 +193,14 @@ final class QuickPanelController {
     private func installMonitors() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
-            guard let self, !input.composition.characterPickerVisible else { return }
+            guard let self, sourceMenu == nil, !input.composition.characterPickerVisible else { return }
             let point = NSEvent.mouseLocation
             if window.isVisible, window.frame.contains(point) { return }
             if preview.window.isVisible, preview.window.frame.contains(point) { return }
             dismiss()
         }) { monitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: clicks.union([.keyDown, .keyUp]), handler: { [weak self] event in
-            guard let self else { return event }
+            guard let self, sourceMenu == nil else { return event }
             let target = event.window ?? NSApp.keyWindow
             let internalWindow = target === window || target === preview.window
             if event.type == .keyDown || event.type == .keyUp {
@@ -189,9 +224,29 @@ final class QuickPanelController {
         }
     }
 
+    @objc func showSourceMenu(_ button: NSButton) {
+        guard input.acceptsActions, sourceMenu == nil else { return }
+        loadingMenu?.cancel()
+        loadingMenu = Task { [weak self, store = app.store, generation] in
+            do {
+                let groups = try await store.sourceGroups()
+                guard let self, !Task.isCancelled, self.generation == generation,
+                      button.window === window, input.acceptsActions else { return }
+                let menu = input.sourceMenu(groups)
+                sourceMenu = menu
+                menu.popUp(positioning: nil, at: CGPoint(x: 0, y: button.isFlipped ? button.bounds.height : 0), in: button)
+                guard self.generation == generation, state.isVisible else { return }
+                sourceMenu = nil
+                window.makeKey()
+                input.focus()
+            } catch {
+                if !Task.isCancelled { DiagnosticCategory.search.log.error("Source menu unavailable") }
+            }
+        }
+    }
+
     func rowAction(_ key: QuickPanelKey, id: UUID) {
-        let composition = input.composition
-        guard !composition.hasMarkedText, !composition.characterPickerVisible else { return }
+        guard input.acceptsActions else { return }
         dispatch(state.rowAction(key, for: id))
     }
 
@@ -233,8 +288,17 @@ final class QuickPanelController {
             }
             return
         case let .setPinned(id, pinned): try await app.store.setPinned(pinned, for: id)
-        case let .delete(id, confirmed): try await state.performDelete(id, confirmed: confirmed, store: app.store)
+        case let .delete(id, confirmed):
+            try await state.performDelete(id, confirmed: confirmed, store: app.store)
+            highlights.remove(id)
         default: return
         }
+    }
+}
+
+private extension RowHighlightCache.Key {
+    /// File lists and deep excerpts can require scanning thousands of characters off the main actor.
+    func highlight(_ clip: Clip, plainText: String? = nil) async -> RowHighlight {
+        RowHighlight(clip, freeText: freeText, channel: channel, sourceFiltered: sourceFiltered, plainText: plainText)
     }
 }
