@@ -143,13 +143,31 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
     }
 }
 
+enum PreviewShortcut {
+    case toggle, nextMatch, previousMatch, zoomIn, zoomOut, resetZoom
+}
+
 extension SystemKeyboardLayoutKeyCodeResolver {
+    static let slotKeys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+
+    func previewShortcut(code: CGKeyCode, flags: NSEvent.ModifierFlags) -> PreviewShortcut? {
+        let flags = flags.intersection([.command, .shift, .option, .control])
+        guard flags == .command || flags == [.command, .shift] else { return nil }
+        let key = Int(code)
+        if key == kVK_ANSI_Equal || key == kVK_ANSI_KeypadEquals || key == kVK_ANSI_KeypadPlus { return .zoomIn }
+        if code == keyCode(for: "g") { return flags.contains(.shift) ? .previousMatch : .nextMatch }
+        guard flags == .command else { return nil }
+        if key == kVK_ANSI_Minus || key == kVK_ANSI_KeypadMinus { return .zoomOut }
+        if key == kVK_ANSI_0 || key == kVK_ANSI_Keypad0 { return .resetZoom }
+        if code == keyCode(for: "y") { return .toggle }
+        return nil
+    }
+
     func panelShortcut(code: CGKeyCode, flags: NSEvent.ModifierFlags) -> QuickPanelKey? {
         let key = Int(code)
         switch flags.intersection([.command, .shift, .option, .control]) {
         case .command, [.command, .shift]:
-            let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-            if let index = digits.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
+            if let index = Self.slotKeys.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
             guard !flags.contains(.shift) else { return nil }
             if key == kVK_Return || key == kVK_ANSI_KeypadEnter { return .commandEnter }
             if key == kVK_UpArrow { return .first }
