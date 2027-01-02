@@ -96,6 +96,7 @@ final class QuickPanelController {
             _ = state.hits
             _ = state.slots
             _ = state.counts
+            _ = state.searchFailed
             _ = state.pendingDeletion
             _ = state.preview.mode
             _ = state.preview.documentRevision

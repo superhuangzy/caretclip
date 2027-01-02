@@ -367,6 +367,32 @@ struct QuickPanelIntegrationTests {
         #expect(panel.phase == .toggle)
     }
 
+    @Test func unreadableDeepTextEndsRefreshAndAllowsAnotherSearch() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ClipStore(dataDirectory: root, thumbnailDirectory: root.appending(component: "thumbs"), clock: TestClock())
+        let text = String(repeating: "x", count: 66000) + " invoice"
+        let clip = try await store.save(CapturedClip(payload: .plainText(text), source: .unknown, copiedAt: TestClock().now))
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.togglePreview)
+        let files = FileManager.default
+        let urls = files.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL]
+        let blob = try #require(urls?.first { $0.pathExtension == "txt" })
+        try files.removeItem(at: blob)
+        try files.createDirectory(at: blob, withIntermediateDirectories: false)
+        panel.query = "invoice"
+        await #expect(throws: (any Error).self) { try await panel.refresh(in: store) }
+        #expect(!panel.isRefreshing && panel.selectedID == nil)
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.emptyMessage.title == L10n.string("storage.error"))
+        panel.query = "x"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == clip.id)
+        try await store.close()
+    }
+
     @Test func changingSourcesDuringFileProbeCancelsPasteEvenWhenReturningToTheSameClip() async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -265,6 +265,7 @@ extension QuickPanelState {
         else if filter == .all { L10n.string("panel.emptyHint") }
         else { nil }
 
+        if searchFailed { return (L10n.string("storage.error"), query.isEmpty && source == nil ? nil : hint) }
         if let sourceName, sourceIsEmpty { return (L10n.string("panel.emptySource", sourceName), hint) }
         if sourceName != nil, counts[.all, default: 0] > 0 { return (L10n.string("panel.emptyFilters"), hint) }
         if isSearching { return (L10n.string("panel.noMatches", searchQuery.freeText.clipDisplayText), hint) }

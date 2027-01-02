@@ -62,7 +62,8 @@ public final class QuickPanelState {
     private var deletionFallback: DeletionFallback?
     public private(set) var counts: [ClipFilter: Int] = [:]
     public private(set) var sourceIsEmpty = false
-    public var isRefreshing: Bool { isVisible && counts.isEmpty }
+    public private(set) var searchFailed = false
+    public var isRefreshing: Bool { isVisible && counts.isEmpty && !searchFailed }
     public private(set) var queryRevision = 0
     public private(set) var slots: [UUID] = []
     public var filter = ClipFilter.all {
@@ -347,10 +348,17 @@ public final class QuickPanelState {
         let source = source
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
         let updates = store.search(query, filter: filter, source: source, limit: .max, live: live, incremental: preview.mode == .hidden)
-        for try await results in updates {
-            try Task.checkCancellation()
-            guard revision == queryRevision else { return }
-            apply(results, query: query, filter: filter, source: source, revision: revision)
+        do {
+            for try await results in updates {
+                try Task.checkCancellation()
+                guard revision == queryRevision else { return }
+                apply(results, query: query, filter: filter, source: source, revision: revision)
+            }
+        } catch {
+            guard !Task.isCancelled, revision == queryRevision, isVisible else { throw error }
+            apply(ClipSearchResults(hits: [], counts: [:]), query: query, filter: filter, source: source)
+            searchFailed = true
+            throw error
         }
     }
 
@@ -360,6 +368,7 @@ public final class QuickPanelState {
         guard isVisible, !results.isProvisionalEmpty, self.query == query, self.filter == filter, self.source == source,
               revision == nil || revision == queryRevision else { return }
         let filtering = isRefreshing
+        searchFailed = false
         hits = results.hits
         let selection = selectedID.flatMap { id in hits.first { $0.id == id } }
         counts = results.counts
@@ -406,6 +415,7 @@ public final class QuickPanelState {
         hits = []
         slots = []
         counts = [:]
+        searchFailed = false
         sourceIsEmpty = false
         deletionFallback = nil
         if preview.mode == .hidden {
