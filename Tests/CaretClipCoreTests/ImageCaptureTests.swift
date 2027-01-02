@@ -3,7 +3,9 @@ import Foundation
 import ImageIO
 import Testing
 
-func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation: Int = 1) throws -> Data {
+func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation: Int = 1,
+                  space: CGColorSpace = CGColorSpaceCreateDeviceRGB(), alpha: CGImageAlphaInfo = .noneSkipLast) throws -> Data
+{
     if type == "public.webp" || type == "public.heic" {
         let name = type == "public.webp" ? "pixel.webp" : "square.heic"
         let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/\(name)")
@@ -11,7 +13,7 @@ func encodedImage(_ type: String, width: Int = 32, height: Int = 32, orientation
     }
     let context = try #require(CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        space: space, bitmapInfo: alpha.rawValue
     ))
     let image = try #require(context.makeImage())
     let data = NSMutableData()
