@@ -33,6 +33,7 @@ public final class QuickPanelState {
     public private(set) var phase = Phase.closed
     public var isVisible: Bool { phase != .closed }
     public private(set) var hits: [ClipMatch] = []
+    package var firstPageMatches: [ClipMatch] { Array(hits.prefix(12)) }
     public private(set) var pendingDeletion: UUID?
     // The pasteboard commit runs on CapturePipeline's actor, after file probing.
     private let pasteRevision = OSAllocatedUnfairLock(initialState: 0)

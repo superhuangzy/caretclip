@@ -43,32 +43,17 @@ extension Benchmark {
             panel.handle(.spaceUp)
             let baseline = try footprint()
             guard try await panel.loadPreview(in: store)?.clip.id == clip.id else { throw BenchmarkError.invalidSample("CAS original") }
+            weak var loaded = panel.preview.fullImage
             try autoreleasepool {
-                guard let image = panel.preview.fullImage, image.width == clip.imageMetadata?.width, image.height == clip.imageMetadata?.height,
-                      let space = image.colorSpace, let pixels = image.dataProvider?.data
+                guard let image = loaded, image.width == clip.imageMetadata?.width, image.height == clip.imageMetadata?.height,
+                      let pixels = image.dataProvider?.data, CFDataGetLength(pixels) == image.bytesPerRow * image.height
                 else { throw BenchmarkError.invalidSample("decoded pixels") }
-                // ImageIO and malloc may reuse purgeable storage. Give the panel independently resident pages.
-                let count = image.bytesPerRow * image.height
-                guard CFDataGetLength(pixels) == count,
-                      let address = mmap(nil, count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0), address != MAP_FAILED
-                else { throw BenchmarkError.invalidSample("resident pixels") }
-                CFDataGetBytes(pixels, CFRangeMake(0, count), address.assumingMemoryBound(to: UInt8.self))
-                let copy = NSData(bytesNoCopy: address, length: count) { munmap($0, $1) }
-                guard let provider = CGDataProvider(data: copy as CFData),
-                      let decoded = CGImage(
-                          width: image.width, height: image.height, bitsPerComponent: image.bitsPerComponent,
-                          bitsPerPixel: image.bitsPerPixel, bytesPerRow: image.bytesPerRow, space: space,
-                          bitmapInfo: image.bitmapInfo, provider: provider, decode: nil,
-                          shouldInterpolate: image.shouldInterpolate, intent: image.renderingIntent
-                      )
-                else { throw BenchmarkError.invalidSample("resident image") }
-                panel.cacheFullImage(decoded, for: clip.id)
             }
-            guard panel.preview.fullImage != nil else { throw BenchmarkError.invalidSample("cache full image") }
+            guard loaded != nil, loaded === panel.preview.fullImage else { throw BenchmarkError.invalidSample("original preview texture") }
             let open = try footprint()
             if closePanel { panel.close() } else { panel.handle(.escape) }
             let delta = try footprint() - baseline
-            let fullCount: Double = panel.preview.fullImage == nil ? 0 : 1
+            let fullCount: Double = panel.preview.fullImage == nil && loaded == nil ? 0 : 1
             metrics.append(Metric(nil, "\(action) open phys_footprint Δ", samples: [open - baseline], unit: "MB", budget: nil))
             metrics.append(Metric(nil, "\(action) Full", samples: [fullCount], unit: "images", budget: 0, check: .max))
             metrics.append(Metric(nil, "\(action) phys_footprint Δ", samples: [delta], unit: "MB", budget: 15, check: .max))
@@ -93,12 +78,12 @@ extension Benchmark {
                 panel.open(pointer: pointer)
                 let result = try await store.searchPrefix("", limit: .max)
                 panel.apply(result, query: "", filter: .all)
-                let visible = try await store.clips(for: Array(result.hits.prefix(9)))
+                let visible = try await store.clips(for: panel.firstPageMatches)
                 let size = panel.panelSize(capture: .active, access: .granted)
                 let placement = await PanelPlacement.resolve(strategy: .caretFirst, probe: probe, screens: [screen],
                                                              pointer: pointer, size: size)
                 times.append(start.ms)
-                guard visible.count == 9, panel.selectedID != nil, let placement, placement.frame.size == size, !placement.frame.isEmpty else {
+                guard visible.count == 12, panel.selectedID != nil, let placement, placement.frame.size == size, !placement.frame.isEmpty else {
                     throw BenchmarkError.invalidSample("panel")
                 }
                 switch (probe, placement.anchor) {

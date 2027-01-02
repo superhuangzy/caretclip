@@ -49,7 +49,7 @@ final class QuickPanelController {
         installMonitors()
         let screens = NSScreen.screens.map { PanelScreen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
         let size = state.panelSize(capture: app.capture.state, access: app.access)
-        async let rows = app.store.clips(for: Array(state.hits.prefix(12)))
+        async let rows = app.store.clips(for: state.firstPageMatches)
         let resolved = await PanelPlacement.resolve(
             strategy: app.preferences.placement, probe: app.accessibility, screens: screens,
             pointer: NSEvent.mouseLocation, size: size, statusItem: app.statusItemFrame()
