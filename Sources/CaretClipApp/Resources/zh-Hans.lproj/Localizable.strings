@@ -84,6 +84,9 @@
 "panel.plainText" = "纯文本";
 "panel.richText" = "富文本";
 "panel.preview" = "预览";
+"panel.previousMatch" = "上一处命中";
+"panel.nextMatch" = "下一处命中";
+"panel.matchCount" = "第 %d 处，共 %@ 处命中";
 "panel.pin" = "置顶";
 "panel.unpin" = "取消置顶";
 "panel.deletePinned" = "删除这条置顶记录？";

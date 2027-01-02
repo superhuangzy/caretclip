@@ -84,6 +84,9 @@
 "panel.plainText" = "Plain Text";
 "panel.richText" = "Rich Text";
 "panel.preview" = "Preview";
+"panel.previousMatch" = "Previous Match";
+"panel.nextMatch" = "Next Match";
+"panel.matchCount" = "Match %d of %@";
 "panel.pin" = "Pin";
 "panel.unpin" = "Unpin";
 "panel.deletePinned" = "Delete this pinned clip?";

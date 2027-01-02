@@ -1,15 +1,20 @@
 import AppKit
 import CaretClipCore
 
-enum PreviewText {
-    /// Construct a fresh document off the main actor, then transfer ownership to TextKit.
-    static func prepare(_ payload: ClipPayload, formatted: Bool, missing: IndexSet) async -> sending NSAttributedString {
-        render(payload, formatted: formatted, missing: missing)
+struct PreviewText {
+    let document: NSAttributedString
+    let searchable: String
+    let isFileList: Bool
+
+    static func matches(_ text: String, freeText: String) async -> PreviewHighlights {
+        PreviewHighlights(text, freeText: freeText)
     }
 
-    static func render(_ payload: ClipPayload, formatted: Bool, missing: IndexSet = []) -> NSAttributedString {
+    /// Construct a fresh document off the main actor, then transfer ownership to TextKit.
+    static func prepare(_ payload: ClipPayload, formatted: Bool, missing: IndexSet) async -> sending PreviewText {
         if case let .fileList(files) = payload {
             let text = NSMutableAttributedString()
+            var statuses: [NSRange] = []
             for (index, file) in files.enumerated() {
                 let unavailable = missing.contains(index)
                 var attributes: [NSAttributedString.Key: Any] = [
@@ -22,15 +27,26 @@ enum PreviewText {
                 }
                 text.append(NSAttributedString(string: file.displayName.clipDisplayText, attributes: attributes))
                 if unavailable {
-                    text.append(NSAttributedString(string: "  " + L10n.string("panel.unavailable"),
-                                                   attributes: [.foregroundColor: NSColor.systemOrange]))
+                    let status = "  " + L10n.string("panel.unavailable")
+                    statuses.append(NSRange(location: text.length, length: status.utf16.count))
+                    text.append(NSAttributedString(string: status, attributes: [.foregroundColor: NSColor.systemOrange]))
                 }
                 text.append(NSAttributedString(string: "\n\(file.path.clipDisplayText)\n\n", attributes: [
                     .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
                 ]))
             }
-            return text
+            // Mask synthetic labels without shifting any subsequent UTF-16 offsets.
+            let searchable = NSMutableString(string: text.string)
+            for range in statuses {
+                searchable.replaceCharacters(in: range, with: String(repeating: " ", count: range.length))
+            }
+            return PreviewText(document: text, searchable: searchable as String, isFileList: true)
         }
+        let text = render(payload, formatted: formatted)
+        return PreviewText(document: text, searchable: text.string, isFileList: false)
+    }
+
+    static func render(_ payload: ClipPayload, formatted: Bool) -> NSAttributedString {
         if formatted, case let .richText(_, rtf, html) = payload {
             if let rich = rtf.flatMap({ NSAttributedString(rtf: $0, documentAttributes: nil) }) ?? html.flatMap(renderHTML) {
                 let text = NSMutableAttributedString(attributedString: rich)

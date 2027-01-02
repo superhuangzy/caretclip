@@ -80,9 +80,15 @@ struct QuickPanelIntegrationTests {
         #expect(try input.handle(key(CGKeyCode(kVK_Delete), .option, window: main)))
         #expect(try input.handle(key(y, .command, window: main)))
         #expect(panel.preview.mode == .locked)
+        let scroll = PreviewTextScrollView(frame: side.frame)
+        side.contentView = scroll
+        scroll.textView.string = "needle needle"
+        scroll.highlight(PreviewHighlights(scroll.textView.string, freeText: "needle"))
         for window in [main, side] {
-            #expect(try input.handle(key(g, .command, window: window)))
-            #expect(try input.handle(key(g, [.shift, .command], window: window)))
+            #expect(try input.handle(key(g, .command, window: window), onShortcut: scroll.jump))
+            #expect(scroll.matchCount == "2/2")
+            #expect(try input.handle(key(g, [.shift, .command], window: window), onShortcut: scroll.jump))
+            #expect(scroll.matchCount == "1/2")
             #expect(try input.handle(key(CGKeyCode(kVK_ANSI_KeypadPlus), .command, window: window)))
         }
         #expect(panel.pendingDeletion == clip.id)
@@ -142,7 +148,8 @@ struct QuickPanelIntegrationTests {
         let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
         panel.open()
         panel.setSource(.unknown)
-        let input = QuickPanelInput(panel: panel, keyboard: SystemKeyboardLayoutKeyCodeResolver())
+        let keyboard = SystemKeyboardLayoutKeyCodeResolver()
+        let input = QuickPanelInput(panel: panel, keyboard: keyboard)
         let window = PanelWindow()
         let field = input.makeField()
         window.contentView = field
@@ -152,6 +159,10 @@ struct QuickPanelIntegrationTests {
         editor.setMarkedText("p", selectedRange: NSRange(location: 1, length: 0),
                              replacementRange: NSRange(location: NSNotFound, length: 0))
         #expect(!input.handle(backspace))
+        for character: Character in ["g", "y"] {
+            let code = try #require(keyboard.keyCode(for: character))
+            #expect(try !input.handle(key(code, .command, window: window)))
+        }
         editor.unmarkText()
         panel.query = "p"
         editor.setSelectedRange(NSRange(location: 0, length: 1))
@@ -271,7 +282,7 @@ extension QuickPanelIntegrationTests {
         try #require(board.setData(html, forType: .html))
         let payload = try #require(await pipeline.pollNow()?.payload)
         #expect(payload.plainText == "中文🚀\t值\n12\t34")
-        let preview = await PreviewText.prepare(payload, formatted: true, missing: [])
+        let preview = await PreviewText.prepare(payload, formatted: true, missing: []).document
         #expect(preview.string.trimmingCharacters(in: .whitespacesAndNewlines) == payload.plainText)
         let position = (preview.string as NSString).range(of: "34").location
         try #require(position != NSNotFound)
@@ -288,28 +299,31 @@ extension QuickPanelIntegrationTests {
         #expect(payload.components.map(\.data) == [Data(" \t".utf8), html])
     }
 
-    @Test func previewTextSwitchesRichRepresentationWithoutChangingPayload() throws {
+    @Test func previewTextSwitchesRichRepresentationWithoutChangingPayload() async throws {
         let rtf = Data(#"{\rtf1\ansi\b Title\b0}"#.utf8)
         let html = Data("<script>hidden</script><strong>Title</strong>".utf8)
         for payload in [ClipPayload.richText(plainText: "plain", rtf: rtf, html: nil),
                         .richText(plainText: "plain", rtf: nil, html: html)]
         {
-            let rich = PreviewText.render(payload, formatted: true)
-            #expect(rich.string == "Title")
-            let font = try #require(rich.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+            let rich = await PreviewText.prepare(payload, formatted: true, missing: [])
+            #expect(rich.document.string == "Title")
+            #expect(rich.searchable == "Title")
+            let font = try #require(rich.document.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
             #expect(font.fontDescriptor.symbolicTraits.contains(.bold))
-            #expect(PreviewText.render(payload, formatted: false).string == "plain")
+            let plain = await PreviewText.prepare(payload, formatted: false, missing: [])
+            #expect(plain.document.string == "plain")
+            #expect(plain.searchable == "plain")
             #expect(payload.plainText == "plain")
         }
     }
 }
 
 extension QuickPanelIntegrationTests {
-    @Test func previewStrikesOnlyMissingFileSnapshots() throws {
+    @Test func previewStrikesOnlyMissingFileSnapshots() async throws {
         let files = ["first", "last"].map {
             FileSnapshot(path: "/tmp/\($0)", displayName: $0, isDirectory: false, utTypeIdentifier: "public.text")
         }
-        let text = PreviewText.render(.fileList(files), formatted: true, missing: IndexSet(integer: 1))
+        let text = await PreviewText.prepare(.fileList(files), formatted: true, missing: IndexSet(integer: 1)).document
         let first = (text.string as NSString).range(of: "first")
         let last = (text.string as NSString).range(of: "last")
         try #require(first.location != NSNotFound && last.location != NSNotFound)

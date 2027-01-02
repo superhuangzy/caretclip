@@ -29,7 +29,10 @@ final class PreviewPanelController {
 
     func show(_ id: UUID, frame: CGRect) {
         if window.frame != frame { window.setFrame(frame, display: true) }
-        guard !isCurrent else { return }
+        if isCurrent {
+            (scrollView as? PreviewTextScrollView)?.find(query)
+            return
+        }
         clear()
         let revision = state.preview.documentRevision
         documentRevision = revision
@@ -41,7 +44,12 @@ final class PreviewPanelController {
                       let clip = try await state.loadPreview(in: store), !Task.isCancelled,
                       let self, isCurrent, documentRevision == revision else { return }
                 if case let .fileList(snapshots) = clip.payload { observe(snapshots, revision: revision) }
-                window.host(PreviewView(clip: clip, preview: state.preview, controller: self))
+                let text = clip.clip.kind == .image ? nil : PreviewTextScrollView(frame: .zero)
+                if let text {
+                    scrollView = text
+                    onShortcut = { [weak text] in text?.jump($0) }
+                }
+                window.host(PreviewView(clip: clip, preview: state.preview, controller: self, text: text))
             } catch {
                 guard !Task.isCancelled, let self, isCurrent, documentRevision == revision else { return }
                 DiagnosticCategory.panel.log.error("Preview unavailable")
@@ -71,6 +79,7 @@ final class PreviewPanelController {
         cancelProbe = nil
         documentRevision = nil
         missing = []
+        (scrollView as? PreviewTextScrollView)?.cancelFind()
         scrollView = nil
         onShortcut = nil
         window.contentView = nil
@@ -106,8 +115,8 @@ private struct PreviewView: View {
     let clip: CapturedClip
     let preview: PanelPreviewState
     unowned let controller: PreviewPanelController
+    let text: PreviewTextScrollView?
     @State private var formatted = true
-    @State private var document = NSAttributedString()
 
     private var kind: String {
         switch clip.clip.kind {
@@ -135,7 +144,21 @@ private struct PreviewView: View {
                 } else if let image = clip.clip.imageMetadata {
                     Text("\(image.width) × \(image.height)").monospacedDigit().foregroundStyle(.secondary)
                 }
+                if let text, let count = text.matchCount {
+                    Text(count).monospacedDigit().accessibilityLabel(text.matchDescription)
+                    Button { text.jump(.previousMatch) } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .accessibilityLabel(L10n.string("panel.previousMatch"))
+                    .help(L10n.string("panel.previousMatch") + " ⇧⌘G")
+                    Button { text.jump(.nextMatch) } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .accessibilityLabel(L10n.string("panel.nextMatch"))
+                    .help(L10n.string("panel.nextMatch") + " ⌘G")
+                }
             }
+            .buttonStyle(.borderless)
             .padding(.horizontal, 10)
             .frame(height: 32)
             Divider()
@@ -146,12 +169,13 @@ private struct PreviewView: View {
                     } else {
                         Text(L10n.string("panel.imageUnavailable"))
                     }
-                } else {
+                } else if let text {
                     let request = TextRequest(formatted: formatted, missing: controller.missing)
-                    PreviewDocument(text: document, controller: controller)
+                    PreviewDocument(scroll: text)
                         .task(id: request) {
-                            let text = await PreviewText.prepare(clip.payload, formatted: request.formatted, missing: request.missing)
-                            if !Task.isCancelled { document = text }
+                            let document = await PreviewText.prepare(clip.payload, formatted: request.formatted, missing: request.missing)
+                            guard !Task.isCancelled, controller.isCurrent, controller.scrollView === text else { return }
+                            text.display(document, query: controller.query)
                         }
                 }
             }
@@ -171,31 +195,9 @@ private struct PreviewView: View {
 }
 
 private struct PreviewDocument: NSViewRepresentable {
-    let text: NSAttributedString
-    unowned let controller: PreviewPanelController
+    let scroll: PreviewTextScrollView
 
-    func makeNSView(context _: Context) -> NSScrollView {
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let view = NSTextView(usingTextLayoutManager: true)
-        view.isEditable = false
-        view.isSelectable = true
-        view.drawsBackground = false
-        view.textContainerInset = NSSize(width: 8, height: 8)
-        view.isVerticallyResizable = true
-        view.isHorizontallyResizable = false
-        view.autoresizingMask = [.width]
-        view.textContainer?.widthTracksTextView = true
-        scroll.documentView = view
-        controller.scrollView = scroll
-        return scroll
-    }
+    func makeNSView(context _: Context) -> PreviewTextScrollView { scroll }
 
-    func updateNSView(_ scroll: NSScrollView, context _: Context) {
-        guard let view = scroll.documentView as? NSTextView, view.attributedString() != text else { return }
-        view.textStorage?.setAttributedString(text)
-        view.scrollToBeginningOfDocument(nil)
-    }
+    func updateNSView(_: PreviewTextScrollView, context _: Context) {}
 }
