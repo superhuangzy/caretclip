@@ -76,6 +76,16 @@ struct PreviewTextTests {
             #expect(scroll.matchCount == "2/2")
             #expect(scroll.contentView.bounds.minY > 0)
 
+            scroll.scrollPreview(up: false, page: false)
+            let reading = scroll.contentView.bounds.origin
+            for input in ["needle ", "needle app:", "needle app:editor"] {
+                panel.query = input
+                preview.show(clip.id, frame: frame)
+                #expect(scroll.matchCount == "2/2")
+                #expect(scroll.contentView.bounds.origin == reading)
+                #expect(panel.query == input)
+            }
+
             panel.query = "target"
             preview.show(clip.id, frame: frame)
             try await waitForCount("1/1", in: scroll)

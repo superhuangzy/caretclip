@@ -27,14 +27,28 @@ public struct PreviewHighlights: Sendable, Equatable {
     }
 
     private static let limit = 1000
+    private let terms: [SearchQuery.Term]
     public let matches: [Match]
     public var isCapped: Bool { matches.count == Self.limit }
+    package private(set) var current: Int?
+
+    package mutating func advance(backward: Bool) {
+        guard let current else { return }
+        self.current = (current + (backward ? matches.count - 1 : 1)) % matches.count
+    }
+
+    package mutating func resume(from previous: Self?) -> Bool {
+        guard let previous, previous.terms == terms, let index = previous.current, !matches.isEmpty else { return false }
+        current = min(index, matches.count - 1)
+        return true
+    }
 
     public init(_ text: String, freeText: String) {
         self.init(text, terms: SearchQuery.highlightTerms(in: freeText))
     }
 
     package init(_ text: String, terms: [SearchQuery.Term]) {
+        self.terms = terms
         let interval = ClipInterval.highlightAndPreview.begin()
         defer { interval.end() }
         guard !terms.isEmpty else {
@@ -66,6 +80,7 @@ public struct PreviewHighlights: Sendable, Equatable {
             heads[index] = streams[index].next().map { Match(ranges: [$0]) }
         }
         matches = result.sorted { $0.first.location < $1.first.location }
+        current = matches.indices.first
     }
 }
 

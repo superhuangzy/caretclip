@@ -5,9 +5,9 @@ import CaretClipCore
 final class PreviewTextScrollView: NSScrollView {
     let textView: NSTextView = PreviewTextView(usingTextLayoutManager: true)
     private var highlights: PreviewHighlights?
-    private var current = 0
+    private var current: Int { highlights?.current ?? 0 }
     private var searchable: String?
-    private var freeText: String?
+    private var terms: [SearchQuery.Term]?
     private var search: Task<Void, Never>?
     private var pendingRange: NSRange?
 
@@ -51,7 +51,6 @@ final class PreviewTextScrollView: NSScrollView {
 
     func display(_ text: PreviewText, query: SearchQuery) {
         let polling = text.isFileList && searchable != nil
-        let preserve = polling && freeText == query.freeText && highlights != nil
         let position = contentView.bounds.origin
         searchable = text.searchable
         textView.textStorage?.setAttributedString(text.document)
@@ -61,8 +60,8 @@ final class PreviewTextScrollView: NSScrollView {
         } else {
             textView.scrollToBeginningOfDocument(nil)
         }
-        freeText = nil
-        find(query, preserve: preserve)
+        terms = nil
+        find(query, continuing: polling ? highlights : nil)
     }
 
     func cancelFind() {
@@ -74,34 +73,34 @@ final class PreviewTextScrollView: NSScrollView {
         updateRendering()
     }
 
-    func find(_ query: SearchQuery, preserve: Bool = false) {
-        let term = query.hasFreeTerms ? query.freeText : ""
-        guard term != freeText else { return }
-        freeText = term
+    func find(_ query: SearchQuery, continuing previous: PreviewHighlights? = nil) {
+        let requested = query.highlightTerms
+        guard terms != requested else { return }
+        terms = requested
         cancelFind()
-        guard !term.isEmpty, let searchable else { return }
+        guard !requested.isEmpty, let searchable else { return }
         search = Task { [weak self] in
-            let result = await PreviewText.matches(searchable, terms: query.highlightTerms)
-            guard !Task.isCancelled, let self, freeText == term else { return }
-            highlight(result, preserve: preserve)
+            let result = await PreviewText.matches(searchable, terms: requested)
+            guard !Task.isCancelled, let self, terms == requested else { return }
+            highlight(result, continuing: previous)
         }
     }
 
     func jump(_ shortcut: PreviewShortcut) {
-        guard let matches = highlights?.matches, !matches.isEmpty else { return }
         switch shortcut {
-        case .nextMatch: current = (current + 1) % matches.count
-        case .previousMatch: current = (current + matches.count - 1) % matches.count
+        case .nextMatch: highlights?.advance(backward: false)
+        case .previousMatch: highlights?.advance(backward: true)
         default: return
         }
         updateRendering()
     }
 
-    func highlight(_ highlights: PreviewHighlights, preserve: Bool = false) {
+    func highlight(_ highlights: PreviewHighlights, continuing previous: PreviewHighlights? = nil) {
         guard let layout = textView.textLayoutManager, let storage = textView.textContentStorage else { return }
         guard !highlights.matches.isEmpty else { return cancelFind() }
+        var highlights = highlights
+        let preserve = highlights.resume(from: previous)
         self.highlights = highlights
-        current = preserve ? min(current, highlights.matches.count - 1) : 0
         // Discrete matches can interleave with other hits, even within the same paragraph.
         let fragments = highlights.matches.enumerated().flatMap { index, match in
             match.ranges.map { (range: $0, match: index) }

@@ -25,6 +25,26 @@ extension ClipStoreTests {
 }
 
 struct HighlightTests {
+    @Test func logicalMatchNavigationWrapsAndOnlyResumesAnUnchangedSearch() {
+        var hits = PreviewHighlights("a a a", freeText: "a")
+        #expect(hits.current == 0)
+        hits.advance(backward: true)
+        #expect(hits.current == 2)
+        hits.advance(backward: false)
+        #expect(hits.current == 0)
+        hits.advance(backward: true)
+        var fewer = PreviewHighlights("a a", freeText: "a ")
+        #expect(fewer.resume(from: hits) == true)
+        #expect(fewer.current == 1)
+        var changed = PreviewHighlights("b b", freeText: "b")
+        #expect(changed.resume(from: fewer) == false)
+        #expect(changed.current == 0)
+        var empty = PreviewHighlights("b", freeText: "a")
+        #expect(empty.resume(from: fewer) == false)
+        empty.advance(backward: true)
+        #expect(empty.current == nil)
+    }
+
     @Test func overlappingOccurrencesPaintTheirUnionAndJumpOnceEvenAfterFolding() {
         for (text, term, range) in [("banana", "ana", NSRange(location: 1, length: 5)),
                                     ("ßbanana", "ana", NSRange(location: 2, length: 5)),
