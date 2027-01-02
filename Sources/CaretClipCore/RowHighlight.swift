@@ -141,7 +141,7 @@ public struct RowHighlight: Sendable, Equatable {
         let display = DisplayText(text)
         let first = terms.compactMap { term -> NSRange? in
             var matches = display.exact(term)
-            return matches.next()
+            return matches.next(mergeOverlaps: false)
         }.min { $0.location < $1.location }
         guard let first, let range = Range(first, in: text) else { return nil }
         let start = text.index(range.lowerBound, offsetBy: -256, limitedBy: text.startIndex) ?? text.startIndex

@@ -25,6 +25,19 @@ extension ClipStoreTests {
 }
 
 struct HighlightTests {
+    @Test func overlappingOccurrencesPaintTheirUnionAndJumpOnceEvenAfterFolding() {
+        for (text, term, range) in [("banana", "ana", NSRange(location: 1, length: 5)),
+                                    ("ßbanana", "ana", NSRange(location: 2, length: 5)),
+                                    ("ababa", "aba", NSRange(location: 0, length: 5))]
+        {
+            let clip = CapturedClip(payload: .plainText(text), source: .unknown, copiedAt: .now).clip
+            #expect(RowHighlight(clip, freeText: term, channel: .exact).ranges == [range])
+            #expect(PreviewHighlights(text, freeText: term).matches.map(\.first) == [range])
+        }
+        let dense = PreviewHighlights(String(repeating: "a", count: 512_000), freeText: "aaa")
+        #expect(dense.matches.map(\.first) == [NSRange(location: 0, length: 512_000)])
+    }
+
     @Test func deepRowIncludesNearbyTermsAcrossTheHotPrefixBoundary() {
         let text = String(repeating: "x", count: 496) + " blue " + String(repeating: "x", count: 13) + " green"
         let clip = CapturedClip(payload: .plainText(text), source: .unknown, copiedAt: .now).clip

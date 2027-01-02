@@ -86,35 +86,65 @@ extension [NSRange] {
 struct DisplayText {
     let text: String
     private let source: NSString
-    private let folded: NSString
+    private let folded: [UInt16]
 
     init(_ text: String) {
         self.text = text
         source = text as NSString
-        folded = text.folding(options: .caseInsensitive, locale: nil) as NSString
+        folded = Array(text.folding(options: .caseInsensitive, locale: nil).utf16)
     }
 
     func exact(_ term: SearchQuery.Term) -> ExactMatches {
-        ExactMatches(display: self, term: term.folded, index: text.startIndex)
+        ExactMatches(display: self, term: term.folded)
     }
 
     struct ExactMatches: Sequence, IteratorProtocol {
         let display: DisplayText
-        let term: String
+        let term: [UInt16]
+        let prefix: [Int]
         var index: String.Index
-        var searchStart = 0
+        var cursor = 0
+        var matched = 0
         var foldedOffset = 0
         var originalOffset = 0
 
-        mutating func next() -> NSRange? {
-            let remaining = NSRange(location: searchStart, length: display.folded.length - searchStart)
-            let range = display.folded.range(of: term, options: .literal, range: remaining)
-            guard range.location != NSNotFound, range.length > 0 else {
-                searchStart = display.folded.length
-                return nil
+        init(display: DisplayText, term: String) {
+            self.display = display
+            index = display.text.startIndex
+            self.term = Array(term.utf16)
+            // KMP keeps overlapping starts without rescanning long runs of the same character.
+            var prefix = Array(repeating: 0, count: self.term.count)
+            for offset in self.term.indices.dropFirst() {
+                var length = prefix[offset - 1]
+                while length > 0, self.term[length] != self.term[offset] { length = prefix[length - 1] }
+                if self.term[length] == self.term[offset] { prefix[offset] = length + 1 }
             }
-            searchStart = NSMaxRange(range)
-            guard display.source.length != display.folded.length else {
+            self.prefix = prefix
+        }
+
+        mutating func next() -> NSRange? { next(mergeOverlaps: true) }
+
+        mutating func next(mergeOverlaps: Bool) -> NSRange? {
+            guard !term.isEmpty else { return nil }
+            var startOffset: Int?
+            var endOffset = 0
+            while cursor < display.folded.count {
+                if cursor.isMultiple(of: 16384), Task.isCancelled { return nil }
+                let unit = display.folded[cursor]
+                cursor += 1
+                while matched > 0, term[matched] != unit { matched = prefix[matched - 1] }
+                if term[matched] == unit { matched += 1 }
+                if matched == term.count {
+                    if startOffset == nil { startOffset = cursor - matched }
+                    endOffset = cursor
+                    matched = prefix[matched - 1]
+                    if !mergeOverlaps { break }
+                }
+                if startOffset != nil, cursor - matched >= endOffset { break }
+            }
+            guard let startOffset else { return nil }
+            let range = NSRange(startOffset ..< endOffset)
+            guard display.source.length != display.folded.count else {
                 return display.source.rangeOfComposedCharacterSequences(for: range)
             }
             // Case folding can expand a grapheme (ß → ss). Walk the original only once per term.
@@ -124,7 +154,7 @@ struct DisplayText {
                 let length = character.utf16.count
                 let width = character.isASCII ? 1 : String(character).folding(options: .caseInsensitive, locale: nil).utf16.count
                 if foldedOffset <= range.location { start = originalOffset }
-                if foldedOffset + width >= searchStart {
+                if foldedOffset + width >= endOffset {
                     return NSRange(location: start, length: originalOffset + length - start)
                 }
                 originalOffset += length
