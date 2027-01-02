@@ -81,7 +81,9 @@ struct QuickPanelView: View {
 
     @ViewBuilder
     private var history: some View {
-        if panel.hits.isEmpty {
+        if panel.isRefreshing {
+            Color.clear
+        } else if panel.hits.isEmpty {
             VStack(spacing: 6) {
                 if panel.isSearching {
                     Text(L10n.string("panel.noMatches", panel.query.clipDisplayText))
@@ -116,7 +118,7 @@ struct QuickPanelView: View {
                                     .foregroundStyle(.tertiary)
                                     .font(.system(size: 9.5, weight: .medium))
                                     .padding(.horizontal, 10)
-                                    .frame(height: 20)
+                                    .frame(height: ClipMatch.sectionHeight)
                                 }
                                 QuickPanelRow(hit: hit, controller: controller)
                             }

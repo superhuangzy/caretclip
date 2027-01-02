@@ -119,9 +119,9 @@ struct AdvancingClock: _Concurrency.Clock {
     func check() async { status = .upToDate }
 }
 
-@MainActor private struct AppServicesTests {
-    let updates = TestUpdates()
-    let login = TestLoginItem()
+@MainActor struct AppServicesTests {
+    private let updates = TestUpdates()
+    private let login = TestLoginItem()
 
     func withApp(_ exercise: (AppContainer) async throws -> Void) async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)

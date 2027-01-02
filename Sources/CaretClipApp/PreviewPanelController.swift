@@ -12,7 +12,11 @@ final class PreviewPanelController {
     private var load: Task<Void, Never>?
     private var cancelProbe: Cancellation?
     private(set) var missing: IndexSet = []
-    @ObservationIgnored weak var textView: NSTextView?
+    // Same-Clip searches update the hosted view without replacing its document or selection.
+    var query: SearchQuery { state.searchQuery }
+    @ObservationIgnored weak var scrollView: NSScrollView?
+    var textView: NSTextView? { scrollView?.documentView as? NSTextView }
+    @ObservationIgnored var onShortcut: ((PreviewShortcut) -> Void)?
 
     init(app: AppContainer) {
         state = app.panel
@@ -50,14 +54,6 @@ final class PreviewPanelController {
         }
     }
 
-    func scroll(up: Bool) {
-        guard let scroll = textView?.enclosingScrollView, let document = scroll.documentView else { return }
-        let clip = scroll.contentView
-        let y = clip.bounds.minY + (up ? -96 : 96)
-        clip.scroll(to: CGPoint(x: 0, y: max(0, min(y, document.bounds.height - clip.bounds.height))))
-        scroll.reflectScrolledClipView(clip)
-    }
-
     func hide() {
         guard selectedID != nil else { return }
         window.orderOut(nil)
@@ -71,8 +67,20 @@ final class PreviewPanelController {
         cancelProbe = nil
         selectedID = nil
         missing = []
-        textView = nil
+        scrollView = nil
+        onShortcut = nil
         window.contentView = nil
+    }
+}
+
+extension NSScrollView {
+    func scrollPreview(up: Bool, page: Bool) {
+        guard let documentView else { return }
+        let bounds = contentView.bounds
+        let step = page ? bounds.height * 0.85 : 96 / magnification
+        let y = bounds.minY + (up ? -step : step)
+        contentView.scroll(to: CGPoint(x: bounds.minX, y: max(0, min(y, documentView.bounds.height - bounds.height))))
+        reflectScrolledClipView(contentView)
     }
 }
 
@@ -177,7 +185,7 @@ private struct PreviewDocument: NSViewRepresentable {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         scroll.documentView = view
-        controller.textView = view
+        controller.scrollView = scroll
         return scroll
     }
 

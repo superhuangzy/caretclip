@@ -15,6 +15,7 @@ struct QuickPanelRow: View {
     private var showActions: Bool { hovering && selected && !panel.isKeyboardNavigating }
 
     var body: some View {
+        let height = hit.rowHeight(filter: panel.filter)
         HStack(spacing: 5) {
             Button {
                 controller.input.send(.click(hit.id))
@@ -39,7 +40,7 @@ struct QuickPanelRow: View {
                         }
                     }
                 }
-                .frame(height: 28)
+                .frame(height: height)
                 .contentShape(Rectangle())
             }
             if showActions {
@@ -51,7 +52,7 @@ struct QuickPanelRow: View {
         .lineLimit(1)
         .foregroundStyle(selected ? Color.white : .primary)
         .padding(.horizontal, 7)
-        .frame(height: 28)
+        .frame(height: height)
         .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .padding(.horizontal, 5)
         .contentShape(Rectangle())

@@ -5,7 +5,7 @@ import Observation
 public enum QuickPanelKey: Sendable, Equatable {
     case up, down, first, last, controlN, controlP, tab, backTab, escape, settings
     case enter, shiftEnter, commandEnter, togglePin, delete
-    case spaceDown, spaceUp
+    case spaceDown, spaceUp, currentApp, backspace, togglePreview
     case optionUp, optionDown, pageUp, pageDown
     case click(UUID), slot(Int, plainText: Bool), copy(hasSelection: Bool)
 }
@@ -14,7 +14,7 @@ public enum QuickPanelEffect: Sendable, Equatable {
     case passThrough, handled, open, dismiss, openSettings
     case paste(UUID, PasteAction, forcePaste: Bool = false)
     case setPinned(UUID, Bool), delete(UUID, confirmed: Bool = false), confirmDelete(UUID)
-    case scrollPreview(up: Bool)
+    case scrollPreview(up: Bool, page: Bool = false)
 }
 
 @Observable @MainActor
@@ -57,16 +57,37 @@ public final class QuickPanelState {
 
     private var deletionFallback: DeletionFallback?
     public private(set) var counts: [ClipFilter: Int] = [:]
+    public var isRefreshing: Bool { isVisible && counts.isEmpty }
+    public private(set) var queryRevision = 0
     public private(set) var slots: [UUID] = []
     public var filter = ClipFilter.all {
         didSet { if oldValue != filter { clearResults() } }
     }
 
-    public var query = "" {
-        didSet { if oldValue != query { clearResults() } }
+    public private(set) var searchQuery = SearchQuery("")
+    public private(set) var host: ClipSource?
+    public var source: ClipSource? { searchQuery.selectedSource }
+    public var query: String {
+        get { searchQuery.raw }
+        set {
+            guard newValue != query else { return }
+            searchQuery = SearchQuery(newValue, source: source)
+            clearResults()
+        }
     }
 
-    public var isSearching: Bool { query.contains { !$0.isWhitespace } }
+    public var isSearching: Bool { searchQuery.hasFreeTerms }
+
+    public func setSource(_ source: ClipSource?) {
+        guard searchQuery.freeText != query || self.source != source else { return }
+        searchQuery = SearchQuery(searchQuery.freeText, source: source)
+        clearResults()
+    }
+
+    public func toggleSource(_ candidate: ClipSource) {
+        let selected = source.map { $0.bundleID == candidate.bundleID } ?? false
+        setSource(selected ? nil : candidate)
+    }
 
     public let preview: PanelPreviewState
 
@@ -74,18 +95,19 @@ public final class QuickPanelState {
         preview = PanelPreviewState(clock: clock, scheduler: scheduler)
     }
 
-    public func open(pointer: CGPoint? = nil, preferences: AppPreferences = AppPreferences()) {
+    public func open(pointer: CGPoint? = nil, preferences: AppPreferences = AppPreferences(), host: ClipSource? = nil) {
         self.preferences = preferences
+        if let id = host?.bundleID, id != AppIdentity.current.bundleID { self.host = host }
         isKeyboardNavigating = true
         lastPointer = pointer
         phase = .toggle
     }
 
     @discardableResult
-    public func hotKeyDown(pointer: CGPoint? = nil, preferences: AppPreferences = AppPreferences()) -> QuickPanelEffect {
+    public func hotKeyDown(pointer: CGPoint? = nil, preferences: AppPreferences = AppPreferences(), host: ClipSource? = nil) -> QuickPanelEffect {
         switch phase {
         case .closed:
-            open(pointer: pointer, preferences: preferences)
+            open(pointer: pointer, preferences: preferences, host: host)
             if preferences.holdToCycle { phase = .armed }
             return .open
         case .toggle:
@@ -116,15 +138,18 @@ public final class QuickPanelState {
             if key == .spaceUp { preview.cancelSpace() }
             return .passThrough
         }
-        if let id = pendingDeletion {
+        if let id = pendingDeletion, key == .escape || key == .enter {
             pendingDeletion = nil
-            if key == .escape { return .handled }
-            if key == .enter {
-                if selectedID == id { recordDeletionFallback(for: id) }
-                return .delete(id, confirmed: true)
-            }
+            guard key == .enter, selectedID == id else { return .handled }
+            recordDeletionFallback(for: id)
+            return .delete(id, confirmed: true)
         }
         switch key {
+        case .currentApp:
+            if let host { toggleSource(host) }
+        case .backspace:
+            guard query.isEmpty, source != nil else { return .passThrough }
+            setSource(nil)
         case .up, .controlP: move(by: -1, pointer: pointer)
         case .down, .controlN: move(by: 1, pointer: pointer)
         case .first: jump(toFirst: true, pointer: pointer)
@@ -142,18 +167,24 @@ public final class QuickPanelState {
                 query = ""
                 return .handled
             }
+            if source != nil {
+                setSource(nil)
+                return .handled
+            }
             close()
             return .dismiss
         case .settings:
             close()
             return .openSettings
+        case .togglePreview:
+            if selectedID != nil, !isRefreshing || preview.mode != .hidden { preview.toggle() }
         case .spaceDown:
-            guard query.isEmpty, selectedID != nil else { return .passThrough }
+            guard query.isEmpty, selectedID != nil, !isRefreshing else { return .passThrough }
             preview.spaceDown()
         case .spaceUp: return preview.spaceUp()
         case .optionUp, .optionDown, .pageUp, .pageDown:
             guard preview.mode != .hidden else { return .passThrough }
-            return .scrollPreview(up: key == .optionUp || key == .pageUp)
+            return .scrollPreview(up: key == .optionUp || key == .pageUp, page: key == .pageUp || key == .pageDown)
         case .enter: return paste(.original)
         case .shiftEnter: return paste(.plainText)
         case .commandEnter:
@@ -215,11 +246,13 @@ public final class QuickPanelState {
     }
 
     public func performDelete(_ id: UUID, confirmed: Bool, store: ClipStore) async throws {
+        guard isVisible, hits.contains(where: { $0.id == id }) else { throw CancellationError() }
+        let revision = queryRevision
         if deletionFallback == nil, selectedID == id { recordDeletionFallback(for: id) }
         do {
             if confirmed {
                 try await store.delete(id)
-            } else if try await !store.deleteIfUnpinned(id), !Task.isCancelled, isVisible, selectedID == id {
+            } else if try await !store.deleteIfUnpinned(id), !Task.isCancelled, isVisible, selectedID == id, revision == queryRevision {
                 confirmDeletion(id)
             }
         } catch {
@@ -229,7 +262,7 @@ public final class QuickPanelState {
     }
 
     private func paste(_ action: PasteAction, forcePaste: Bool = false) -> QuickPanelEffect {
-        guard let selectedID else { return .handled }
+        guard !isRefreshing, let selectedID else { return .handled }
         return .paste(selectedID, action, forcePaste: forcePaste)
     }
 
@@ -237,8 +270,10 @@ public final class QuickPanelState {
         _ id: UUID, action: PasteAction, forcePaste: Bool, store: ClipStore, coordinator: PasteCoordinator,
         dismiss: @MainActor () -> Void
     ) async throws -> PasteOutcome {
+        let revision = queryRevision
+        guard isVisible, !isRefreshing, selectedID == id else { throw CancellationError() }
         guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
-        guard isVisible, selectedID == id else { throw CancellationError() }
+        guard revision == queryRevision, selectedID == id else { throw CancellationError() }
         let moveToTop = preferences.moveToTop
         let outcome = try await coordinator.perform(action, clip: clip, defaultPaste: preferences.defaultPaste, forcePaste: forcePaste) {
             close()
@@ -272,7 +307,7 @@ public final class QuickPanelState {
     }
 
     public func hover(_ id: UUID, at point: CGPoint, previewFrame: CGRect? = nil) {
-        guard isVisible, pendingDeletion == nil, !isKeyboardNavigating || lastPointer != point,
+        guard isVisible, !preview.isInteracting, pendingDeletion == nil, !isKeyboardNavigating || lastPointer != point,
               hits.contains(where: { $0.id == id }) else { return }
         let previous = lastPointer
         lastPointer = point
@@ -281,6 +316,12 @@ public final class QuickPanelState {
         userSelected = true
         selectedID = id
         if preferences.previewTrigger == .spaceAndHover { preview.hover() }
+    }
+
+    public func endPreviewInteraction(at point: CGPoint) {
+        preview.isInteracting = false
+        lastPointer = point
+        isKeyboardNavigating = true
     }
 
     public func leaveRow(_ id: UUID) {
@@ -293,26 +334,37 @@ public final class QuickPanelState {
     }
 
     public func refresh(in store: ClipStore, live: Bool = false) async throws {
+        let revision = queryRevision
         let query = query
         let filter = filter
+        let source = source
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
-        let updates = store.search(query, filter: filter, limit: .max, live: live, incremental: preview.mode != .locked)
+        let updates = store.search(query, filter: filter, source: source, limit: .max, live: live, incremental: preview.mode == .hidden)
         for try await results in updates {
             try Task.checkCancellation()
-            apply(results, query: query, filter: filter)
+            guard revision == queryRevision else { return }
+            apply(results, query: query, filter: filter, source: source, revision: revision)
         }
     }
 
-    public func apply(_ results: ClipSearchResults, query: String, filter: ClipFilter) {
-        guard isVisible, self.query == query, self.filter == filter else { return }
+    public func apply(_ results: ClipSearchResults, query: String, filter: ClipFilter,
+                      source: ClipSource? = nil, revision: Int? = nil)
+    {
+        guard isVisible, !results.isProvisionalEmpty, self.query == query, self.filter == filter, self.source == source,
+              revision == nil || revision == queryRevision else { return }
+        let filtering = isRefreshing
         hits = results.hits
-        let selectionSurvives = selectedID.map { id in hits.contains { $0.id == id } } ?? false
-        if hits.isEmpty || (selectedID != nil && !selectionSurvives) { preview.dismiss() }
+        let selection = selectedID.flatMap { id in hits.first { $0.id == id } }
         counts = results.counts
         let searching = isSearching
         slots = hits.lazy.filter { searching || !$0.isPinned }.prefix(9).map(\.id)
-        if userSelected, selectionSurvives { return }
-        if !selectionSurvives, let fallback = deletionFallback, fallback.deleted == selectedID {
+        if selection?.isPinned != true { pendingDeletion = nil }
+        if selection != nil, userSelected || preview.mode != .hidden { return }
+        if selection == nil, selectedID != nil {
+            let follow = preview.mode == .locked && (filtering || deletionFallback != nil) && !hits.isEmpty
+            if !follow { preview.dismiss() }
+        }
+        if selection == nil, let fallback = deletionFallback, fallback.deleted == selectedID {
             deletionFallback = nil
             let adjacent = [fallback.next, fallback.previous]
                 .compactMap(\.self)
@@ -323,6 +375,7 @@ public final class QuickPanelState {
                 return
             }
         }
+        userSelected = false
         selectedID = slots.first ?? hits.first?.id
     }
 
@@ -330,17 +383,22 @@ public final class QuickPanelState {
         preview.dismiss()
         phase = .closed
         filter = .all
-        query = ""
+        host = nil
+        searchQuery = SearchQuery("")
         clearResults()
     }
 
     private func clearResults() {
-        preview.cancelSpace()
+        queryRevision &+= 1
+        if isVisible { phase = .toggle }
+        preview.cancelHover()
+        if preview.mode != .peeking { preview.cancelSpace() }
+        pendingDeletion = nil
         hits = []
         slots = []
         counts = [:]
         deletionFallback = nil
-        selectedID = nil
+        if preview.mode == .hidden { selectedID = nil }
         userSelected = false
         isKeyboardNavigating = true
     }

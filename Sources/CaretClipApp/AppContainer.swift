@@ -262,9 +262,11 @@ final class AppContainer {
         }
         if effect == .open {
             DiagnosticCategory.panel.log.debug("Opening history")
+            let revision = panel.queryRevision
             do {
                 let first = try await store.searchPrefix("", limit: .max)
-                panel.apply(first, query: "", filter: .all)
+                guard panel.isVisible, revision == panel.queryRevision else { return }
+                if !first.hits.isEmpty { panel.apply(first, query: "", filter: .all, revision: revision) }
             } catch {
                 DiagnosticCategory.search.log.error("Initial history query failed")
             }

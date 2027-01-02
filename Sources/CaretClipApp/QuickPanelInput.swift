@@ -85,31 +85,44 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
         [responder, editor, preview].compactMap(\.self).first { $0.selectedRange().length > 0 }
     }
 
-    func handle(_ event: NSEvent, preview: NSTextView? = nil) -> Bool {
+    func handle(_ event: NSEvent, preview: NSTextView? = nil, onShortcut: ((PreviewShortcut) -> Void)? = nil) -> Bool {
         let code = Int(event.keyCode)
         if event.type == .keyUp { return code == kVK_Space && send(.spaceUp) }
+        let input = composition
+        if input.hasMarkedText || input.characterPickerVisible {
+            // The IME may consume Escape before the field delegate sees it. Disarm Cycle now.
+            if code == kVK_Escape {
+                panel.handle(.escape, hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
+            }
+            return false
+        }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let responder = (event.window ?? NSApp?.keyWindow)?.firstResponder as? NSTextView
+        if code == kVK_Delete, flags.isEmpty, !event.isARepeat, let editor, editor === responder,
+           editor.string.isEmpty, editor.selectedRange() == NSRange(location: 0, length: 0)
+        {
+            return send(.backspace)
+        }
         if let key = keyboard.panelShortcut(code: event.keyCode, flags: flags) {
             if case .copy = key, let target = Self.copyTarget(responder: responder, editor: editor, preview: preview) {
                 if target === responder { return send(.copy(hasSelection: true)) }
-                let input = composition
-                guard !input.hasMarkedText, !input.characterPickerVisible else { return false }
                 target.copy(nil)
                 return true
             }
             if event.isARepeat, key == .togglePin || key == .delete { return true }
             return send(key)
         }
-        if code == kVK_Escape {
-            let input = composition
-            if input.hasMarkedText || input.characterPickerVisible {
-                // The IME may consume Escape before the field delegate sees it. Disarm Cycle now.
-                panel.handle(.escape, hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
-                return false
-            }
-            if panel.phase == .armed || panel.phase == .cycling { return send(.escape) }
+        if let shortcut = keyboard.previewShortcut(code: event.keyCode, flags: flags) {
+            if shortcut == .toggle { return event.isARepeat || send(.togglePreview) }
+            if panel.preview.mode != .hidden { onShortcut?(shortcut) }
+            return true
         }
+        if !flags.isDisjoint(with: [.option, .control, .command]),
+           let binding = keyboard.sourceBinding(for: panel.preferences.sourceShortcut), binding == HotKeyBinding(event: event)
+        {
+            return event.isARepeat || send(.currentApp)
+        }
+        if code == kVK_Escape, panel.phase == .armed || panel.phase == .cycling { return send(.escape) }
         // During search, AppKit delivers these commands through the field editor after input methods.
         guard editor == nil || field?.window?.isKeyWindow == false, flags.isEmpty || flags == .shift else { return false }
         switch code {

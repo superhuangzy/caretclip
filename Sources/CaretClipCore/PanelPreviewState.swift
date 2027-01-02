@@ -31,6 +31,7 @@ public extension QuickPanelState {
 public final class PanelPreviewState {
     public enum Mode: Sendable { case hidden, locked, peeking, hover }
     public private(set) var mode = Mode.hidden
+    public internal(set) var isInteracting = false
     public internal(set) var fullImage: CGImage?
     private let clock: any Clock
     private let scheduler: any Scheduler
@@ -47,6 +48,7 @@ public final class PanelPreviewState {
     }
 
     func selectionChanged() {
+        isInteracting = false
         fullImage = nil
         cancelHover()
         suppressed = false
@@ -64,6 +66,12 @@ public final class PanelPreviewState {
         // Project the motion onto the preview's near edge, allowing slight corner overshoot.
         let y = previous.y + (point.y - previous.y) / fraction
         return y >= frame.minY - 20 && y <= frame.maxY + 20
+    }
+
+    public func beginInteraction() {
+        guard mode != .hidden else { return }
+        isInteracting = true
+        if mode == .hover { mode = .locked }
     }
 
     func hover() {
@@ -90,6 +98,13 @@ public final class PanelPreviewState {
         }
     }
 
+    func toggle() {
+        guard mode == .hidden else { return dismiss() }
+        cancel()
+        heldSince = nil
+        mode = .locked
+    }
+
     func spaceDown() {
         guard heldSince == nil else { return }
         heldSince = clock.now
@@ -99,9 +114,7 @@ public final class PanelPreviewState {
     func spaceUp() -> QuickPanelEffect {
         guard let heldSince else { return .passThrough }
         if mode == .hidden, clock.now < heldSince.addingTimeInterval(Self.holdDelay) {
-            cancel()
-            mode = .locked
-            self.heldSince = nil
+            toggle()
         } else {
             dismiss()
         }
@@ -116,6 +129,7 @@ public final class PanelPreviewState {
     }
 
     public func dismiss() {
+        isInteracting = false
         fullImage = nil
         cancel()
         lastMotion = nil

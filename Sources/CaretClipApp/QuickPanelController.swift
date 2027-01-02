@@ -16,8 +16,7 @@ final class QuickPanelController {
     private var observations: [NSObjectProtocol] = []
     private var search: Task<Void, Never>?
     private var action: Task<Void, Never>?
-    private var query = ""
-    private var filter = ClipFilter.all
+    private var searchRevision = 0
 
     init(app: AppContainer) {
         self.app = app
@@ -42,6 +41,8 @@ final class QuickPanelController {
 
     private func show() async {
         generation += 1
+        let opening = generation
+        let revision = state.queryRevision
         hud.hide()
         installMonitors()
         let screens = NSScreen.screens.map { PanelScreen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
@@ -52,12 +53,14 @@ final class QuickPanelController {
             pointer: NSEvent.mouseLocation, size: size, statusItem: app.statusItemFrame()
         )
         let clips = await (try? rows) ?? []
-        guard state.isVisible else { return }
+        guard generation == opening, state.isVisible else { return }
         guard let resolved else {
             dismiss()
             return
         }
-        firstPage = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+        if revision == state.queryRevision {
+            firstPage = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+        }
         placement = resolved
         window.setFrame(resolved.frame, display: true)
         window.contentView?.layoutSubtreeIfNeeded()
@@ -65,14 +68,12 @@ final class QuickPanelController {
         window.makeKey()
         input.focus()
         window.displayIfNeeded()
-        refresh()
         synchronize()
     }
 
     private func refresh() {
         search?.cancel()
-        query = state.query
-        filter = state.filter
+        searchRevision = state.queryRevision
         search = Task { [state, store = app.store] in
             do { try await state.refresh(in: store, live: true) }
             catch {
@@ -81,11 +82,17 @@ final class QuickPanelController {
         }
     }
 
-    private func synchronize() {
-        guard var placement, state.isVisible else { return }
+    func synchronize() {
+        guard state.isVisible else { return }
         let size = withObservationTracking {
             _ = state.query
+            _ = state.source
+            _ = state.queryRevision
             _ = state.filter
+            _ = state.hits
+            _ = state.slots
+            _ = state.counts
+            _ = state.pendingDeletion
             _ = state.preview.mode
             _ = state.selectedID
             return state.panelSize(capture: app.capture.state, access: app.access)
@@ -96,8 +103,9 @@ final class QuickPanelController {
                 self.synchronize()
             }
         }
-        if query != state.query || filter != state.filter { refresh() }
-        if !state.counts.isEmpty {
+        if search == nil || searchRevision != state.queryRevision { refresh() }
+        guard var placement else { return }
+        if !state.isRefreshing {
             placement.resize(height: size.height)
             self.placement = placement
             if window.frame != placement.frame { window.setFrame(placement.frame, display: true) }
@@ -161,7 +169,7 @@ final class QuickPanelController {
             if event.type == .keyDown || event.type == .keyUp {
                 guard internalWindow else { return event }
                 let document = state.preview.mode != .hidden && preview.window.isVisible ? preview.textView : nil
-                return input.handle(event, preview: document) ? nil : event
+                return input.handle(event, preview: document, onShortcut: preview.onShortcut) ? nil : event
             }
             if !internalWindow, !input.composition.characterPickerVisible { dismiss() }
             return event
@@ -191,13 +199,14 @@ final class QuickPanelController {
         case .openSettings:
             dismiss()
             app.showSettings?()
-        case let .scrollPreview(up): preview.scroll(up: up)
+        case let .scrollPreview(up, page): preview.scrollView?.scrollPreview(up: up, page: page)
         case .paste, .setPinned, .delete:
             guard action == nil else { return }
-            action = Task {
+            action = Task { [revision = state.queryRevision] in
                 defer { action = nil }
                 do {
                     try Task.checkCancellation()
+                    guard state.queryRevision == revision else { return }
                     try await perform(effect)
                 } catch {
                     guard !Task.isCancelled, !(error is CancellationError) else { return }

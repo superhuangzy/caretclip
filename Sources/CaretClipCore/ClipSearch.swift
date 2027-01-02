@@ -23,6 +23,11 @@ public struct ClipMatch: Identifiable, Equatable, Sendable {
 public struct ClipSearchResults: Equatable, Sendable {
     public let hits: [ClipMatch]
     public let counts: [ClipFilter: Int]
+    var isProvisionalEmpty = false
+
+    fileprivate var prefix: Self {
+        Self(hits: hits, counts: counts, isProvisionalEmpty: hits.isEmpty)
+    }
 }
 
 public extension ClipStore {
@@ -105,7 +110,7 @@ public extension ClipStore {
         let interval = ClipInterval.search.begin()
         defer { interval.end() }
         if searchArena == nil {
-            if incremental { try continuation.yield(searchPrefix(query, filter: filter, limit: limit, serial: false)) }
+            if incremental { try continuation.yield(searchPrefix(query, filter: filter, limit: limit, serial: false).prefix) }
             try await warmSearch()
         }
         while let arena = searchArena {
@@ -119,13 +124,13 @@ public extension ClipStore {
                 continuation.yield(page)
                 return
             }
-            if incremental { continuation.yield(page) }
+            if incremental { continuation.yield(page.prefix) }
             let combined = try await database.read { db in
                 try arena.supplement(hot, in: db, pattern: pattern, query: query, sourceMatches: sourceMatches, now: now)
             }
             try Task.checkCancellation()
             guard revision == searchRevision else { continue }
-            if !incremental || combined != page { continuation.yield(combined) }
+            if !incremental || combined != page.prefix { continuation.yield(combined) }
             return
         }
     }

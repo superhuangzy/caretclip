@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 @testable import CaretClipApp
 import CaretClipCore
 import Testing
@@ -22,6 +23,148 @@ private struct NoPosting: PasteEventPoster {
 
 @MainActor
 struct QuickPanelIntegrationTests {
+    private func key(_ code: CGKeyCode, _ flags: NSEvent.ModifierFlags = [], repeating: Bool = false,
+                     window: NSWindow? = nil) throws -> NSEvent
+    {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                      windowNumber: window?.windowNumber ?? 0, context: nil, characters: "",
+                                      charactersIgnoringModifiers: "", isARepeat: repeating, keyCode: code))
+    }
+
+    @Test func changingTheCurrentApplicationDuringOptionVCancelsReleasePaste() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ClipStore(dataDirectory: root, thumbnailDirectory: root.appending(component: "thumbs"), clock: TestClock())
+        let host = ClipSource.application(bundleID: "org.example", displayName: "Editor")
+        for title in ["old", "new"] {
+            try await store.save(CapturedClip(payload: .plainText(title), source: host, copiedAt: TestClock().now))
+        }
+        let keyboard = SystemKeyboardLayoutKeyCodeResolver()
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        let input = QuickPanelInput(panel: panel, keyboard: keyboard)
+        var preferences = AppPreferences()
+        preferences.showHistoryShortcut = HotKeyBinding(carbonKeyCode: kVK_ANSI_V, carbonModifiers: optionKey)
+        panel.hotKeyDown(preferences: preferences, host: host)
+        try await panel.refresh(in: store)
+        panel.hotKeyDown()
+        let code = try #require(keyboard.keyCode(for: "a", command: false))
+        #expect(try input.handle(key(code, .option)))
+        #expect(try input.handle(key(code, .option, repeating: true)))
+        #expect(panel.source == host)
+        try await panel.refresh(in: store)
+        #expect(panel.modifiersReleased() == .handled)
+        panel.preferences.sourceShortcut = .disabled
+        #expect(try !input.handle(key(code, .option)))
+        panel.preferences.sourceShortcut = .custom(HotKeyBinding(carbonKeyCode: kVK_ANSI_K, carbonModifiers: controlKey | optionKey))
+        #expect(try input.handle(key(CGKeyCode(kVK_ANSI_K), [.control, .option])))
+        #expect(panel.source == nil)
+        try await store.close()
+    }
+
+    @Test func previewCommandsFromEitherWindowLeaveDeletionConfirmationFirstInEscapeOrder() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ClipStore(dataDirectory: root, thumbnailDirectory: root.appending(component: "thumbs"), clock: TestClock())
+        let clip = try await store.save(CapturedClip(payload: .plainText("needle"), source: .unknown, copiedAt: TestClock().now))
+        try await store.setPinned(true, for: clip.id)
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        let keyboard = SystemKeyboardLayoutKeyCodeResolver()
+        let input = QuickPanelInput(panel: panel, keyboard: keyboard)
+        let main = PanelWindow()
+        let side = PanelWindow()
+        panel.open()
+        panel.query = "needle"
+        try await panel.refresh(in: store)
+        let y = try #require(keyboard.keyCode(for: "y"))
+        let g = try #require(keyboard.keyCode(for: "g"))
+        #expect(try input.handle(key(CGKeyCode(kVK_Delete), .option, window: main)))
+        #expect(try input.handle(key(y, .command, window: main)))
+        #expect(panel.preview.mode == .locked)
+        for window in [main, side] {
+            #expect(try input.handle(key(g, .command, window: window)))
+            #expect(try input.handle(key(g, [.shift, .command], window: window)))
+            #expect(try input.handle(key(CGKeyCode(kVK_ANSI_KeypadPlus), .command, window: window)))
+        }
+        #expect(panel.pendingDeletion == clip.id)
+        #expect(try input.handle(key(CGKeyCode(kVK_Escape), window: side)))
+        #expect(panel.pendingDeletion == nil && panel.preview.mode == .locked)
+        #expect(try input.handle(key(y, .command, window: side)))
+        #expect(panel.preview.mode == .hidden && panel.query == "needle")
+        try await store.close()
+    }
+
+    @Test func previewScrollMovesByPointsOrViewportWithoutChangingHorizontalPosition() {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 800))
+        scroll.contentView.scroll(to: CGPoint(x: 40, y: 0))
+        scroll.scrollPreview(up: false, page: false)
+        #expect(scroll.contentView.bounds.origin == CGPoint(x: 40, y: 96))
+        scroll.scrollPreview(up: false, page: true)
+        #expect(scroll.contentView.bounds.origin == CGPoint(x: 40, y: 266))
+        scroll.scrollPreview(up: true, page: true)
+        #expect(scroll.contentView.bounds.origin == CGPoint(x: 40, y: 96))
+    }
+
+    @Test func controllerObservesSourceAndQueryIndependentlyAcrossSameClipUpdates() async throws {
+        try await AppServicesTests().withApp { app in
+            let host = ClipSource.application(bundleID: "org.example", displayName: "Editor")
+            let target = try await app.store.save(CapturedClip(payload: .plainText("search needle"), source: host, copiedAt: app.clock.now))
+            try await app.store.save(CapturedClip(payload: .plainText("search other"), source: .unknown, copiedAt: app.clock.now))
+            let panel = app.panel
+            let controller = QuickPanelController(app: app)
+            defer { controller.dismiss() }
+            @MainActor func waitForResults() async throws {
+                let deadline = ContinuousClock.now + .seconds(5)
+                while panel.isRefreshing, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+                try #require(!panel.isRefreshing)
+            }
+            panel.open(host: host)
+            controller.synchronize()
+            try await waitForResults()
+            #expect(panel.hits.count == 2)
+            panel.handle(.currentApp)
+            try await waitForResults()
+            #expect(panel.hits.map(\.id) == [target.id])
+            panel.handle(.togglePreview)
+            for term in ["search", "needle", ""] {
+                panel.query = term
+                try await waitForResults()
+                #expect(panel.selectedID == target.id && panel.preview.mode == .locked)
+                #expect(controller.preview.query.freeText == term)
+            }
+            panel.handle(.currentApp)
+            try await waitForResults()
+            #expect(panel.hits.count == 2 && panel.selectedID == target.id)
+        }
+    }
+
+    @Test func onlyAFreshBackspaceInAnEmptyUnmarkedEditorRemovesTheSource() throws {
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        panel.open()
+        panel.setSource(.unknown)
+        let input = QuickPanelInput(panel: panel, keyboard: SystemKeyboardLayoutKeyCodeResolver())
+        let window = PanelWindow()
+        let field = input.makeField()
+        window.contentView = field
+        input.focus()
+        let editor = try #require(input.editor)
+        let backspace = try key(CGKeyCode(kVK_Delete), window: window)
+        editor.setMarkedText("p", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(!input.handle(backspace))
+        editor.unmarkText()
+        panel.query = "p"
+        editor.setSelectedRange(NSRange(location: 0, length: 1))
+        #expect(!input.handle(backspace))
+        editor.deleteBackward(nil)
+        #expect(editor.string.isEmpty)
+        panel.query = ""
+        #expect(try !input.handle(key(CGKeyCode(kVK_Delete), repeating: true, window: window)))
+        #expect(panel.source == .unknown)
+        #expect(input.handle(backspace))
+        #expect(panel.source == nil)
+    }
+
     @Test func focusQueryAcceptsOnlyOnTimeGeometryAndIgnoresLateReplies() async throws {
         let focus = AccessibilityFocus(caret: CGRect(x: 10, y: 12, width: 0, height: 16))
         for latency in [199, 200, 201] {
