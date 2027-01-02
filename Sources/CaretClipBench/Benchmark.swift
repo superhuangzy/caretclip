@@ -32,7 +32,7 @@ struct Benchmark {
                           clock: Corpus(), retentionPolicy: RetentionPolicy(countLimit: nil))
         }
         let seed = try open()
-        try await Corpus.populate(seed, scale: scale)
+        let firefox = try await Corpus.populate(seed, scale: scale)
         try await seed.close()
 
         let (store, startup) = try await launch(open)
@@ -41,8 +41,10 @@ struct Benchmark {
         }
         var metrics = startup
         try await metrics.append(contentsOf: panel(store))
-        try await metrics.append(contentsOf: search(store))
+        try await metrics.append(contentsOf: search(store, firefox: firefox))
+        try metrics.append(contentsOf: highlights())
         try await metrics.append(contentsOf: capture(store))
+        try await metrics.append(contentsOf: imagePreviews(store))
         try await store.close()
         return Run(scale: scale, metrics: metrics)
     }
@@ -69,7 +71,7 @@ struct Benchmark {
         ])
     }
 
-    private func search(_ store: ClipStore) async throws -> [Metric] {
+    private func search(_ store: ClipStore, firefox: Corpus.FirefoxHits) async throws -> [Metric] {
         var metrics: [Metric] = []
         let hot: [(String, ClipMatch.Channel)] = [
             ("行", .exact), ("银行", .exact), ("zhaoshangyinhang", .pinyin),
@@ -87,7 +89,28 @@ struct Benchmark {
             }
             metrics.append(Metric(.search, "Tier 1 \(query)", samples: times, budget: scale.searchBudget))
         }
-        for (query, name, channel) in [("离线校验", "long text", ClipMatch.Channel.exact), ("归档原件", "file paths", .path)] {
+        let filtered: [(String, ClipSource?, Set<UUID>, ClipMatch.Channel?)] = [
+            ("", Corpus.FirefoxHits.source, firefox.all, nil),
+            ("app:firefox", nil, firefox.all, nil),
+            ("app:firefox zsyh", nil, firefox.bank, .initials),
+        ]
+        for (query, source, expected, channel) in filtered {
+            let name = query.isEmpty ? "selected Firefox" : query
+            var times: [Double] = []
+            for _ in 0 ..< samples {
+                let start = Stopwatch()
+                let result = try await store.searchPrefix(query, source: source, limit: .max)
+                times.append(start.ms)
+                guard !expected.isEmpty, result.hits.count == expected.count, result.counts[.all] == expected.count,
+                      Set(result.hits.map(\.id)) == expected, result.hits.allSatisfy({ $0.channel == channel })
+                else { throw BenchmarkError.invalidSample(name) }
+            }
+            metrics.append(Metric(.search, "Tier 1 \(name)", samples: times, budget: scale.searchBudget))
+        }
+        let deep: [(String, String, ClipMatch.Channel)] = [
+            ("离线校验", "long text", .exact), ("归档原件", "file paths", .path), ("app:firefox 离线校", "app:firefox 离线校", .exact),
+        ]
+        for (query, name, channel) in deep {
             var times: [Double] = []
             for _ in 0 ..< samples {
                 let start = Stopwatch()
@@ -95,8 +118,13 @@ struct Benchmark {
                 for try await result in store.search(query, limit: .max) { pages.append(result) }
                 times.append(start.ms)
                 guard pages.count == 2, pages[0].hits.isEmpty, pages[1].hits.count == scale.count / 1000,
-                      pages[1].hits.allSatisfy({ $0.channel == channel })
+                      pages[1].counts[.all] == scale.count / 1000, pages[1].hits.allSatisfy({ $0.channel == channel })
                 else { throw BenchmarkError.invalidSample(query) }
+                if query.hasPrefix("app:") {
+                    let clips = try await store.clips(for: pages[1].hits)
+                    guard Set(clips.map(\.id)) == firefox.deep, clips.allSatisfy({ $0.source == Corpus.FirefoxHits.source })
+                    else { throw BenchmarkError.invalidSample(query) }
+                }
             }
             metrics.append(Metric(.search, "Tier 2 \(name)", samples: times, budget: 30))
         }

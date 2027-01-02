@@ -5,6 +5,7 @@ public struct ClipInterval: Sendable {
     public static let panelOpen = ClipInterval("panel_open_and_anchor", category: "panel")
     public static let search = ClipInterval("search_tier1_and_tier2", category: "search")
     public static let capture = ClipInterval("capture_normalize_and_thumb", category: "capture")
+    public static let highlightAndPreview = ClipInterval("highlight_and_preview", category: "panel")
 
     private let poster: OSSignposter
     private let label: StaticString

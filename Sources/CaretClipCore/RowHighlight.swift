@@ -61,6 +61,8 @@ public struct RowHighlight: Sendable, Equatable {
     }
 
     public init(_ clip: Clip, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false, plainText: String? = nil) {
+        let interval = ClipInterval.highlightAndPreview.begin()
+        defer { interval.end() }
         var title = Self.title(for: clip)
         let terms = SearchQuery(freeText).highlightTerms
         let source: [[NSRange]] = if case let .application(_, name) = clip.source, !sourceFiltered {

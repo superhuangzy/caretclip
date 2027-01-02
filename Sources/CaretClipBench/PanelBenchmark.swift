@@ -1,6 +1,6 @@
 import CaretClipCore
+import CoreGraphics
 import Foundation
-import ImageIO
 
 @MainActor
 private struct ManualScheduler: Scheduler {
@@ -30,37 +30,39 @@ private enum Anchor: String, CaseIterable, AccessibilityProbe {
 
 @MainActor
 extension Benchmark {
-    func preview(_ store: ClipStore, id: UUID) async throws -> [Metric] {
+    func preview(_ store: ClipStore, clip: Clip, prefix: String = "") async throws -> [Metric] {
         let panel = QuickPanelState(clock: Corpus(), scheduler: ManualScheduler())
         let result = try await store.searchPrefix("", filter: .images)
         var metrics: [Metric] = []
         for closePanel in [false, true] {
-            let action = closePanel ? "Close panel" : "Dismiss preview"
+            let action = prefix + (closePanel ? "Close panel" : "Dismiss preview")
             panel.open()
             panel.filter = .images
             panel.apply(result, query: "", filter: .images)
             panel.handle(.spaceDown)
             panel.handle(.spaceUp)
             let baseline = try footprint()
-            guard case let .image(data, _)? = try await store.load(id)?.payload else {
-                throw BenchmarkError.invalidSample("CAS original")
-            }
+            guard try await panel.loadPreview(in: store)?.clip.id == clip.id else { throw BenchmarkError.invalidSample("CAS original") }
             try autoreleasepool {
-                let options = [kCGImageSourceShouldCache: false] as CFDictionary
-                // Retain the decoded pixels themselves. ImageIO can defer or discard its own backing buffer.
-                guard let source = CGImageSourceCreateWithData(data as CFData, options),
-                      let image = CGImageSourceCreateImageAtIndex(source, 0, options),
-                      image.width == 5120, image.height == 2880,
-                      let pixels = image.dataProvider?.data, CFDataGetLength(pixels) == image.bytesPerRow * image.height,
-                      let provider = CGDataProvider(data: pixels), let space = image.colorSpace,
+                guard let image = panel.preview.fullImage, image.width == clip.imageMetadata?.width, image.height == clip.imageMetadata?.height,
+                      let space = image.colorSpace, let pixels = image.dataProvider?.data
+                else { throw BenchmarkError.invalidSample("decoded pixels") }
+                // ImageIO and malloc may reuse purgeable storage. Give the panel independently resident pages.
+                let count = image.bytesPerRow * image.height
+                guard CFDataGetLength(pixels) == count,
+                      let address = mmap(nil, count, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0), address != MAP_FAILED
+                else { throw BenchmarkError.invalidSample("resident pixels") }
+                CFDataGetBytes(pixels, CFRangeMake(0, count), address.assumingMemoryBound(to: UInt8.self))
+                let copy = NSData(bytesNoCopy: address, length: count) { munmap($0, $1) }
+                guard let provider = CGDataProvider(data: copy as CFData),
                       let decoded = CGImage(
                           width: image.width, height: image.height, bitsPerComponent: image.bitsPerComponent,
                           bitsPerPixel: image.bitsPerPixel, bytesPerRow: image.bytesPerRow, space: space,
                           bitmapInfo: image.bitmapInfo, provider: provider, decode: nil,
                           shouldInterpolate: image.shouldInterpolate, intent: image.renderingIntent
                       )
-                else { throw BenchmarkError.invalidSample("5K decode") }
-                panel.cacheFullImage(decoded, for: id)
+                else { throw BenchmarkError.invalidSample("resident image") }
+                panel.cacheFullImage(decoded, for: clip.id)
             }
             guard panel.preview.fullImage != nil else { throw BenchmarkError.invalidSample("cache full image") }
             let open = try footprint()
@@ -92,10 +94,11 @@ extension Benchmark {
                 let result = try await store.searchPrefix("", limit: .max)
                 panel.apply(result, query: "", filter: .all)
                 let visible = try await store.clips(for: Array(result.hits.prefix(9)))
+                let size = panel.panelSize(capture: .active, access: .granted)
                 let placement = await PanelPlacement.resolve(strategy: .caretFirst, probe: probe, screens: [screen],
-                                                             pointer: pointer, size: CGSize(width: 340, height: 350))
+                                                             pointer: pointer, size: size)
                 times.append(start.ms)
-                guard visible.count == 9, panel.selectedID != nil, let placement, !placement.frame.isEmpty else {
+                guard visible.count == 9, panel.selectedID != nil, let placement, placement.frame.size == size, !placement.frame.isEmpty else {
                     throw BenchmarkError.invalidSample("panel")
                 }
                 switch (probe, placement.anchor) {
