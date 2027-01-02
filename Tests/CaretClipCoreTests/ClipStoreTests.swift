@@ -4,6 +4,8 @@ import GRDB
 import ImageIO
 import Testing
 
+/// Keep independent WAL fixtures from consuming the concurrency test's two-second budget.
+@Suite(.serialized)
 final class ClipStoreTests {
     let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     var data: URL { root.appending(component: "data") }
@@ -46,8 +48,8 @@ final class ClipStoreTests {
         }
     }
 
-    func capture(_ payload: ClipPayload) -> CapturedClip {
-        CapturedClip(payload: payload, source: .application(bundleID: "org.example", displayName: "编辑"), copiedAt: clock.now)
+    func capture(_ payload: ClipPayload, source: ClipSource = .application(bundleID: "org.example", displayName: "编辑")) -> CapturedClip {
+        CapturedClip(payload: payload, source: source, copiedAt: clock.now)
     }
 
     @Test func loadRestoresMetadataOrderedFileSnapshotsAndExactInlineBytes() async throws {
@@ -165,6 +167,77 @@ final class ClipStoreTests {
         #expect(reordered.map(\.id) == [second.id, first.id])
         #expect(reordered.first?.lastActivityAt == clock.now)
         #expect(reordered.first?.pasteCount == 2)
+    }
+
+    @Test func sourceGroupsFollowFirstAttributionActivityAndRetainedNamesThroughRebuild() async throws {
+        let store = try open()
+        let finder = ClipSource.application(bundleID: "com.apple.finder", displayName: "Finder")
+        let localized = ClipSource.application(bundleID: "com.apple.finder", displayName: "访达")
+        let notes = ClipSource.application(bundleID: "com.apple.notes", displayName: "Notes")
+        let first = try await store.save(capture(.plainText("one"), source: finder))
+        let second = try await store.save(capture(.plainText("two"), source: localized))
+        let other = try await store.save(capture(.plainText("three"), source: notes))
+        try await store.save(capture(.plainText("four"), source: .unknown))
+        let cold = try await store.sourceGroups()
+        #expect(cold.map(\.source) == [notes, localized, .unknown])
+        #expect(cold.map(\.count) == [1, 2, 1])
+
+        clock.now.addTimeInterval(1)
+        let duplicate = try await store.save(capture(.plainText("one"), source: notes))
+        let unknown = try await store.save(capture(.plainText("four"), source: finder))
+        #expect(duplicate.source == finder)
+        #expect(unknown.source == .unknown)
+        let merged = try await store.sourceGroups()
+        #expect(merged.map(\.source) == [finder, notes, .unknown])
+        #expect(merged.map(\.count) == [2, 1, 1])
+        clock.now.addTimeInterval(1)
+        try await store.recordPaste(other.id)
+        #expect(try await store.sourceGroups().first?.source == notes)
+
+        let newest = try await store.save(capture(.plainText("newest"), source: localized))
+        #expect(try await store.sourceGroups().first?.source == localized)
+        try await store.delete(newest.id)
+        #expect(try await store.sourceGroups().map(\.source) == [notes, finder, .unknown])
+        try await store.delete(second.id)
+        #expect(try await store.searchPrefix("app:fd").hits.isEmpty)
+        #expect(try await store.searchPrefix("app:finder").hits.map(\.id) == [first.id])
+        try await store.setPinned(true, for: first.id)
+        try await store.applyRetention(RetentionPolicy(countLimit: 1))
+        #expect(try await store.sourceGroups().map(\.source) == [notes, finder])
+        try await store.clear(.history)
+        #expect(try await store.sourceGroups().map(\.count) == [1])
+        try await store.clear(.all)
+        #expect(try await store.sourceGroups().isEmpty)
+        try await store.save(capture(.plainText("new"), source: localized))
+        #expect(try await store.searchPrefix("app:fd").counts[.all] == 1)
+        let rebuilt = try await store.sourceGroups()
+        #expect(rebuilt.map(\.source) == [localized])
+        try await store.close()
+        let reopened = try open()
+        #expect(try await reopened.sourceGroups() == rebuilt)
+    }
+
+    @Test func largeArchivesKeepDistinctSourcesBeyondTheCompactIndexRange() async throws {
+        let store = try open()
+        try await store.applyRetention(RetentionPolicy(countLimit: nil, byteLimit: nil))
+        try await store.database.write { db in
+            try db.execute(sql: """
+            WITH RECURSIVE archive(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM archive WHERE n < 65535)
+            INSERT INTO clips (id, kind, content_fingerprint, preview_title, plain_text_prefix, pinyin_full,
+                               pinyin_initials, source_bundle_id, source_display_name, first_copied_at,
+                               last_activity_at, copy_count, paste_count, total_payload_bytes)
+            SELECT randomblob(16), 'plainText', n, n, n, '', '', 'org.app.' || n, 'App', 0, 0, 1, 0, 0 FROM archive
+            """)
+        }
+        let source = ClipSource.application(bundleID: "org.last", displayName: "Last")
+        let last = try await store.save(capture(.plainText("last"), source: source))
+        let unknown = try await store.save(capture(.plainText("unknown"), source: .unknown))
+        try await store.warmSearch()
+        #expect(try await store.searchPrefix("app:last").hits.map(\.id) == [last.id])
+        #expect(try await store.searchPrefix("", source: .unknown).hits.map(\.id) == [unknown.id])
+        try await store.delete(last.id)
+        let restored = try await store.save(capture(.plainText("again"), source: source))
+        #expect(try await store.searchPrefix("", source: source).hits.map(\.id) == [restored.id])
     }
 
     @Test func thumbnailIsDownsampledOnCaptureAndRegeneratedAfterClearing() async throws {

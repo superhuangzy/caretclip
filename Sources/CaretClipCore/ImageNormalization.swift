@@ -2,6 +2,10 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
+extension ImageMetadata {
+    static let validDimension = 1 ... 16384
+}
+
 extension ClipPayload {
     static func normalizeImage(_ data: Data, type: String) -> ClipPayload? {
         let limit = 30 * 1024 * 1024
@@ -13,7 +17,7 @@ extension ClipPayload {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              (1 ... 16384).contains(width), (1 ... 16384).contains(height) else { return nil }
+              ImageMetadata.validDimension.contains(width), ImageMetadata.validDimension.contains(height) else { return nil }
         var bytes = data
         var uti = type
         if type == UTType.tiff.identifier {

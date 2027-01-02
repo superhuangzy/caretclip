@@ -26,6 +26,80 @@ struct QuickPanelTests {
         results = try await store.searchPrefix("")
     }
 
+    @Test func typedSourceKeepsPinnedSectionsButStillAcceptsSpaces() async throws {
+        panel.open()
+        panel.query = "app:编辑"
+        try await panel.refresh(in: store)
+        #expect(!panel.isSearching)
+        #expect(panel.selectedID == ordinary.first)
+        #expect(panel.slots == Array(ordinary.prefix(9)))
+        #expect(panel.handle(.spaceDown) == .passThrough)
+        panel.query = "app:"
+        #expect(panel.handle(.spaceDown) == .passThrough)
+    }
+
+    @Test func mixedRowsSectionsAndBannersUseTheSameBoundedPanelHeight() async throws {
+        panel.open()
+        #expect(panel.panelSize(capture: .active, access: .granted) == CGSize(width: 340, height: 198))
+        try await store.save(fixture.image(width: 5, height: 7))
+        try await store.save(fixture.image(width: 5, height: 8))
+        let mixed = try await store.searchPrefix("app:编辑", limit: 4)
+        panel.query = "app:编辑"
+        panel.apply(mixed, query: panel.query, filter: .all)
+        #expect(panel.recentSectionID == panel.hits[1].id)
+        #expect(panel.hits.map { $0.rowHeight(filter: .all) } == [28, 48, 48, 28])
+        #expect(panel.panelSize(capture: .active, access: .granted).height == 268)
+        panel.handle(.first)
+        #expect(panel.panelSize(capture: .active, access: .granted).height == 268)
+        panel.handle(.delete)
+        #expect(panel.panelSize(capture: .paused(.manual), access: .notGranted).height == 352)
+        panel.filter = .images
+        try await panel.refresh(in: store)
+        #expect(panel.recentSectionID == nil)
+        #expect(panel.panelSize(capture: .active, access: .granted).height == 216)
+        let text = results.hits[0]
+        var reads = 0
+        let rows = (0 ..< 50000).lazy.map { _ in
+            reads += 1
+            return text
+        }
+        #expect(rows.listHeight(filter: .all, hasSection: false) == 316)
+        #expect(reads == 11)
+    }
+
+    @Test func currentHostTogglesByIdentityAndOnlyRealChangesDisarmCycle() async throws {
+        let host = ClipSource.application(bundleID: "org.example", displayName: "Editor")
+        let own = ClipSource.application(bundleID: AppIdentity.current.bundleID, displayName: "CaretClip")
+        for ignored in [ClipSource.unknown, own] {
+            panel.hotKeyDown(host: ignored)
+            panel.apply(results, query: "", filter: .all)
+            panel.hotKeyDown(host: host)
+            panel.handle(.currentApp)
+            #expect(panel.host == nil)
+            #expect(panel.modifiersReleased() == .paste(ordinary[1], .original, forcePaste: true))
+            panel.close()
+        }
+        panel.hotKeyDown(host: host)
+        panel.apply(results, query: "", filter: .all)
+        panel.hotKeyDown()
+        #expect(panel.handle(.currentApp, hasMarkedText: true) == .passThrough)
+        #expect(panel.phase == .cycling)
+        panel.handle(.currentApp)
+        #expect(panel.source == host)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary.first)
+        #expect(panel.modifiersReleased() == .handled)
+        panel.toggleSource(.application(bundleID: "org.example", displayName: "编辑"))
+        #expect(panel.source == nil)
+        panel.setSource(.unknown)
+        try await panel.refresh(in: store)
+        #expect(panel.source == .unknown)
+        #expect(panel.hits.isEmpty)
+        panel.close()
+        panel.open()
+        #expect(panel.source == nil && panel.host == nil)
+    }
+
     @Test func openingUsesOrdinaryHistoryAndKeepsPinnedSlotsEmpty() async throws {
         panel.open()
         panel.apply(results, query: "", filter: .all)
@@ -104,6 +178,49 @@ extension QuickPanelTests {
         #expect(updates == 5)
     }
 
+    @Test func lockedPreviewKeepsItsIDWhileRefreshingButNeverActsOnOldResults() async throws {
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.last)
+        let selected = try #require(panel.selectedID)
+        panel.handle(.togglePreview)
+        panel.query = "match"
+        #expect(panel.isRefreshing)
+        #expect(panel.selectedID == selected)
+        #expect(panel.handle(.enter) == .handled)
+        #expect(panel.handle(.slot(1, plainText: false)) == .handled)
+        #expect(panel.handle(.delete) == .handled)
+        #expect(panel.handle(.click(selected)) == .handled)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == selected && panel.preview.mode == .locked)
+        panel.query = "match pin"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == pin && panel.preview.mode == .locked)
+        panel.handle(.delete)
+        panel.filter = .text
+        #expect(panel.pendingDeletion == nil)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == pin && panel.preview.mode == .locked)
+        panel.setSource(.unknown)
+        try await panel.refresh(in: store)
+        #expect(!panel.isRefreshing && panel.source == .unknown)
+        #expect(panel.selectedID == nil && panel.preview.mode == .hidden)
+    }
+
+    @Test func manualSelectionSurvivesClosingTheFilteredPreviewAndAnUnrelatedCopy() async throws {
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.down)
+        panel.handle(.togglePreview)
+        panel.setSource(.application(bundleID: "org.example", displayName: "编辑"))
+        try await panel.refresh(in: store)
+        panel.handle(.escape)
+        try await store.save(fixture.capture(.plainText("other"), source: .unknown))
+        try await panel.refresh(in: store)
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.handle(.enter) == .paste(ordinary[1], .original))
+    }
+
     @Test func refiningAQueryKeepsThePreviewLockedUntilTheFinalPageIsEmpty() async throws {
         let text = "ab" + String(repeating: "x", count: 600) + " abc"
         let clip = try await store.save(fixture.capture(.plainText(text)))
@@ -148,6 +265,44 @@ extension QuickPanelTests {
         #expect(panel.selectedID == clip.id)
         #expect(panel.preview.mode == .locked)
         try await store.close()
+    }
+
+    @Test func emptyColdAndHotPrefixesAreNotFinalEmptyStates() async throws {
+        let deep = try await store.save(fixture.capture(.plainText(String(repeating: "x", count: 650) + " distant")))
+        panel.open()
+        panel.query = "distant"
+        for try await page in store.search(panel.query) {
+            panel.apply(page, query: panel.query, filter: .all)
+            if page.hits.isEmpty { #expect(panel.isRefreshing) }
+        }
+        #expect(!panel.isRefreshing && panel.selectedID == deep.id)
+        panel.query = "absent"
+        try await panel.refresh(in: store)
+        #expect(!panel.isRefreshing && panel.hits.isEmpty)
+    }
+
+    @Test func latePagesCannotPublishAfterSameTextSourceOrSessionReentry() async throws {
+        panel.open()
+        panel.query = "match"
+        let first = panel.queryRevision
+        async let stale = store.searchPrefix("match", limit: 1)
+        panel.query = "missing"
+        panel.query = "match"
+        try await panel.apply(stale, query: "match", filter: .all, revision: first)
+        #expect(panel.isRefreshing && panel.selectedID == nil)
+        try await panel.refresh(in: store)
+        #expect(panel.hits.count == 11 && !panel.isRefreshing)
+        let second = panel.queryRevision
+        panel.setSource(.unknown)
+        panel.setSource(nil)
+        panel.apply(results, query: "match", filter: .all, revision: second)
+        #expect(panel.isRefreshing && panel.hits.isEmpty)
+        let third = panel.queryRevision
+        panel.close()
+        panel.open()
+        panel.query = "match"
+        panel.apply(results, query: "match", filter: .all, revision: third)
+        #expect(panel.isRefreshing && panel.handle(.enter) == .handled)
     }
 
     @Test func searchRanksAcrossSectionsAndRejectsStalePages() async throws {
@@ -282,6 +437,32 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test func escapeUnwindsCompositionConfirmationPreviewTextSourceThenPanel() async throws {
+        let source = ClipSource.application(bundleID: "org.example", displayName: "Editor")
+        panel.open()
+        panel.filter = .text
+        panel.setSource(source)
+        panel.query = "match app:"
+        try await panel.refresh(in: store)
+        #expect(panel.rowAction(.delete, for: pin) == .confirmDelete(pin))
+        #expect(panel.handle(.togglePreview, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.togglePreview) == .handled)
+        #expect(panel.preview.mode == .locked)
+        #expect(panel.handle(.optionDown) == .scrollPreview(up: false))
+        #expect(panel.handle(.escape, characterPickerVisible: true) == .passThrough)
+        #expect(panel.handle(.escape, hasMarkedText: true) == .passThrough)
+        #expect(panel.pendingDeletion == pin)
+        panel.handle(.escape)
+        #expect(panel.pendingDeletion == nil && panel.preview.mode == .locked)
+        panel.handle(.escape)
+        #expect(panel.preview.mode == .hidden && panel.query == "match app:")
+        panel.handle(.escape)
+        #expect(panel.query.isEmpty && panel.source == source)
+        panel.handle(.escape)
+        #expect(panel.source == nil && panel.filter == .text)
+        #expect(panel.handle(.escape) == .dismiss)
+    }
+
     @Test func pinnedConfirmationNeverDeletesOrPastesThroughCompositionOrCancellation() {
         panel.open()
         panel.apply(results, query: "", filter: .all)
@@ -302,7 +483,7 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
-    @Test(arguments: [6, 8])
+    @Test(arguments: [5, 6, 7, 8])
     func rotatedJPEGPreviewKeepsFullResolutionAndOriginalBytes(orientation: Int) async throws {
         let bytes = try encodedImage("public.jpeg", width: 640, height: 320, orientation: orientation)
         let board = FakePasteboard()
@@ -317,8 +498,32 @@ extension QuickPanelTests {
         panel.handle(.spaceUp)
         let loaded = try await panel.loadPreview(in: store)
         #expect(loaded?.payload.components.first?.data == bytes)
+        #expect(panel.preview.decodedImage?.originalPixelSize == CGSize(width: 320, height: 640))
         #expect(panel.preview.fullImage?.width == 320)
         #expect(panel.preview.fullImage?.height == 640)
+        let bytesForRow = try #require(try await store.thumbnail(for: captured.clip.id))
+        let source = try #require(CGImageSourceCreateWithData(bytesForRow as CFData, nil))
+        let thumbnail = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(thumbnail.width == 160)
+        #expect(thumbnail.height == 320)
+    }
+
+    @Test func imagePreviewSurvivesSameClipSearchButInvalidatesAReopenedDocument() async throws {
+        let clip = try await store.save(fixture.image(width: 32, height: 24))
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.togglePreview)
+        _ = try await panel.loadPreview(in: store)
+        let image = try #require(panel.preview.fullImage)
+        let revision = panel.preview.documentRevision
+        panel.query = "png"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == clip.id)
+        #expect(panel.preview.fullImage === image && panel.preview.documentRevision == revision)
+        panel.handle(.togglePreview)
+        panel.handle(.togglePreview)
+        #expect(panel.selectedID == clip.id && panel.preview.mode == .locked)
+        #expect(panel.preview.fullImage == nil && panel.preview.documentRevision != revision)
     }
 
     @Test func imagePreviewLoadsFullCASPayloadOnlyOnDemandAndReleasesOnBothExits() async throws {
@@ -436,6 +641,22 @@ extension QuickPanelTests {
         panel.filter = .files
         #expect(panel.handle(.delete) == .handled)
         #expect(panel.handle(.togglePin) == .handled)
+    }
+
+    @Test func activeDeletionFollowsTheNeighborWhileEvictionClosesPreview() async throws {
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.down)
+        panel.handle(.togglePreview)
+        #expect(panel.handle(.delete) == .delete(ordinary[1]))
+        try await store.save(fixture.capture(.plainText("incoming")))
+        try await panel.performDelete(ordinary[1], confirmed: false, store: store)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary[2] && panel.preview.mode == .locked)
+        try await store.delete(ordinary[2])
+        try await panel.refresh(in: store)
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.selectedID == panel.slots.first && panel.navigationTarget == nil)
     }
 
     @Test func deletingClipsAdvancesToAdjacentNeighborIncludingLastAndPinnedItems() async throws {
@@ -584,9 +805,9 @@ extension QuickPanelTests {
         await scheduler.timer?()
         #expect(panel.preview.mode == .peeking)
         #expect(panel.handle(.optionUp) == .scrollPreview(up: true))
-        #expect(panel.handle(.pageUp) == .scrollPreview(up: true))
+        #expect(panel.handle(.pageUp) == .scrollPreview(up: true, page: true))
         #expect(panel.handle(.optionDown) == .scrollPreview(up: false))
-        #expect(panel.handle(.pageDown) == .scrollPreview(up: false))
+        #expect(panel.handle(.pageDown) == .scrollPreview(up: false, page: true))
         #expect(panel.selectedID == ordinary[0])
         panel.handle(.spaceUp)
         #expect(panel.preview.mode == .hidden)
@@ -637,6 +858,36 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
+    @Test func previewInteractionLocksHoverAndProtectsThePointerUntilItMovesAgain() async {
+        panel.open()
+        panel.apply(results, query: "", filter: .all)
+        panel.hover(pin, at: .zero)
+        await scheduler.timer?()
+        #expect(panel.preview.mode == .hover)
+        let release = CGPoint(x: 10, y: 38)
+        panel.preview.beginInteraction()
+        panel.hover(ordinary[0], at: release)
+        #expect(panel.selectedID == pin && panel.preview.mode == .locked)
+        panel.endPreviewInteraction(at: release)
+        panel.hover(ordinary[0], at: release)
+        #expect(panel.selectedID == pin)
+        panel.hover(ordinary[0], at: CGPoint(x: 14, y: 38))
+        #expect(panel.selectedID == ordinary.first)
+        panel.handle(.togglePreview)
+        panel.handle(.spaceDown)
+        await scheduler.timer?()
+        panel.preview.beginInteraction()
+        #expect(panel.preview.mode == .peeking)
+        panel.handle(.spaceUp)
+        #expect(panel.preview.mode == .hidden && !panel.preview.isInteracting)
+        panel.handle(.spaceDown)
+        let stale = scheduler.timer
+        panel.handle(.togglePreview)
+        await stale?()
+        #expect(panel.preview.mode == .locked)
+        #expect(panel.handle(.spaceUp) == .passThrough)
+    }
+
     @Test func pointerAimProtectsBothPreviewSidesOnlyWhileMovingIntoTheTriangle() {
         panel.open()
         panel.apply(results, query: "", filter: .all)

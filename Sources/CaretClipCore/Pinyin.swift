@@ -8,14 +8,20 @@ enum Pinyin {
         Locale(identifier: "zh_CN") as CFLocale
     ))
 
-    static func index(_ text: String) -> (full: String, initials: String) {
-        guard text.unicodeScalars.contains(where: \.properties.isIdeographic) else { return ("", "") }
+    struct Index {
+        var full = ""
+        var initials = ""
+        var fullRanges: [NSRange?] = []
+        var initialRanges: [NSRange?] = []
+    }
+
+    static func index(_ text: String, trackingRanges: Bool = false) -> Index {
+        guard text.unicodeScalars.contains(where: \.properties.isIdeographic) else { return Index() }
         return tokenizer.withLock { tokenizer in
-            guard let tokenizer else { return ("", "") }
+            guard let tokenizer else { return Index() }
             CFStringTokenizerSetString(tokenizer, text as CFString, CFRange(location: 0, length: text.utf16.count))
             defer { CFStringTokenizerSetString(tokenizer, "" as CFString, CFRange()) }
-            var full = ""
-            var initials = ""
+            var index = Index()
             var alternatives = ""
             while !CFStringTokenizerAdvanceToNextToken(tokenizer).isEmpty {
                 let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
@@ -24,15 +30,32 @@ enum Pinyin {
                       let latin = CFStringTokenizerCopyCurrentTokenAttribute(tokenizer, kCFStringTokenizerAttributeLatinTranscription) as? String
                 else { continue }
                 let spelling = fold(latin).filter { $0.isASCII && $0.isLetter }
-                full += spelling
-                let letters = split(spelling, into: word.count)
-                initials += letters
+                let bytes = Array(spelling.utf8)
+                guard !bytes.isEmpty else { continue }
+                let starts = split(bytes, into: word.count)
+                let letters = String(decoding: starts.map { bytes[$0] }, as: UTF8.self)
+                index.full += spelling
+                index.initials += letters
+                if trackingRanges {
+                    var offset = range.location
+                    let aligned = starts.count == word.count
+                    for (i, character) in zip(starts.indices, word) {
+                        let end = i + 1 < starts.count ? starts[i + 1] : bytes.count
+                        let length = character.utf16.count
+                        let mapped = aligned && character.unicodeScalars.contains(where: \.properties.isIdeographic)
+                            ? NSRange(location: offset, length: length) : nil
+                        index.initialRanges.append(mapped)
+                        index.fullRanges.append(contentsOf: repeatElement(mapped, count: end - starts[i]))
+                        offset += length
+                    }
+                }
                 if let options = isolated[word], letters.count == 1, let other = options.first(where: { $0 != letters.first }) {
                     alternatives.append(other)
                 } else { alternatives += letters }
             }
             // Two aligned tracks let each syllable match either reading, using a single position.
-            return (full, initials == alternatives ? initials : initials + "|" + alternatives)
+            if index.initials != alternatives { index.initials += "|" + alternatives }
+            return index
         }
     }
 
@@ -44,10 +67,9 @@ enum Pinyin {
     }
 
     /// Prefer the longest legal syllable, but only if the suffix still fits exactly N characters.
-    private static func split(_ spelling: String, into count: Int) -> String {
-        guard count > 1 else { return String(spelling.prefix(1)) }
-        let letters = Array(spelling.utf8)
-        var initials: [UInt8] = []
+    private static func split(_ letters: [UInt8], into count: Int) -> [Int] {
+        guard count > 1 else { return [0] }
+        var starts: [Int] = []
         var attempted: Set<Int> = []
         func visit(_ start: Int, remaining: Int) -> Bool {
             let length = letters.count - start
@@ -57,13 +79,13 @@ enum Pinyin {
             let longest = min(6, length - remaining + 1)
             for end in stride(from: start + longest, through: start + 1, by: -1) {
                 guard syllables.contains(String(decoding: letters[start ..< end], as: UTF8.self)) else { continue }
-                initials.append(letters[start])
+                starts.append(start)
                 if visit(end, remaining: remaining - 1) { return true }
-                initials.removeLast()
+                starts.removeLast()
             }
             return false
         }
-        return visit(0, remaining: count) ? String(decoding: initials, as: UTF8.self) : String(spelling.prefix(1))
+        return visit(0, remaining: count) ? starts : [0]
     }
 
     private static let isolated = [

@@ -23,6 +23,16 @@ public struct ClipMatch: Identifiable, Equatable, Sendable {
 public struct ClipSearchResults: Equatable, Sendable {
     public let hits: [ClipMatch]
     public let counts: [ClipFilter: Int]
+    var isProvisionalEmpty = false
+    var sourceIsEmpty = false
+
+    fileprivate static let emptySource = Self(
+        hits: [], counts: Dictionary(uniqueKeysWithValues: ClipFilter.allCases.map { ($0, 0) }), sourceIsEmpty: true
+    )
+
+    fileprivate var prefix: Self {
+        Self(hits: hits, counts: counts, isProvisionalEmpty: hits.isEmpty, sourceIsEmpty: sourceIsEmpty)
+    }
 }
 
 public extension ClipStore {
@@ -43,22 +53,37 @@ public extension ClipStore {
         try await task.value
     }
 
+    func sourceGroups() async throws -> [SourceGroup] {
+        try await warmSearch()
+        return searchArena?.sources.groups ?? []
+    }
+
     /// Immediate, bounded fallback for a cold store. Use search for automatic refreshes.
-    func searchPrefix(_ query: String, filter: ClipFilter = .all, limit: Int = 100) throws -> ClipSearchResults {
+    func searchPrefix(_ query: String, filter: ClipFilter = .all, source: ClipSource? = nil, limit: Int = 100) throws -> ClipSearchResults {
         let interval = ClipInterval.search.begin()
         defer { interval.end() }
-        return try searchPrefix(query, filter: filter, limit: limit, serial: false)
+        return try searchPrefix(query, filter: filter, source: source, limit: limit, serial: false)
     }
 
-    package func searchPrefix(_ query: String, filter: ClipFilter, limit: Int, serial: Bool) throws -> ClipSearchResults {
+    package func searchPrefix(_ input: String, filter: ClipFilter, source: ClipSource? = nil, limit: Int, serial: Bool) throws -> ClipSearchResults {
+        try searchPrefix(SearchQuery(input, source: source), filter: filter, limit: limit, serial: serial)
+    }
+
+    private func searchPrefix(_ query: SearchQuery, filter: ClipFilter, limit: Int, serial: Bool) throws -> ClipSearchResults {
         try Task.checkCancellation()
         let arena = try searchArena ?? database.read { db in try SearchArena(db, firstPage: true) }
-        return arena.search(query, filter: filter, limit: max(0, limit),
-                            now: clock.now.timeIntervalSinceReferenceDate, serial: serial).page
+        return arena.search(query, filter: filter, limit: limit, now: clock.now.timeIntervalSinceReferenceDate,
+                            serial: serial)?.ranked.page ?? .emptySource
     }
 
-    nonisolated func search(_ query: String, filter: ClipFilter = .all, limit: Int = 100,
+    nonisolated func search(_ input: String, filter: ClipFilter = .all, source: ClipSource? = nil, limit: Int = 100,
                             live: Bool = false, incremental: Bool = true) -> AsyncThrowingStream<ClipSearchResults, Error>
+    {
+        search(SearchQuery(input, source: source), filter: filter, limit: limit, live: live, incremental: incremental)
+    }
+
+    internal nonisolated func search(_ query: SearchQuery, filter: ClipFilter, limit: Int,
+                                     live: Bool, incremental: Bool) -> AsyncThrowingStream<ClipSearchResults, Error>
     {
         AsyncThrowingStream { continuation in
             let producer = Task {
@@ -73,7 +98,7 @@ public extension ClipStore {
         }
     }
 
-    private func publish(_ input: String, filter: ClipFilter, limit: Int, live: Bool, incremental: Bool,
+    private func publish(_ input: SearchQuery, filter: ClipFilter, limit: Int, live: Bool, incremental: Bool,
                          to output: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
         guard live else { return try await searchOnce(input, filter: filter, limit: limit, incremental: incremental, to: output) }
@@ -88,33 +113,35 @@ public extension ClipStore {
         }
     }
 
-    private func searchOnce(_ input: String, filter: ClipFilter, limit: Int, incremental: Bool,
+    private func searchOnce(_ query: SearchQuery, filter: ClipFilter, limit: Int, incremental: Bool,
                             to continuation: AsyncThrowingStream<ClipSearchResults, Error>.Continuation) async throws
     {
         let interval = ClipInterval.search.begin()
         defer { interval.end() }
         if searchArena == nil {
-            if incremental { try continuation.yield(searchPrefix(input, filter: filter, limit: limit, serial: false)) }
+            if incremental { try continuation.yield(searchPrefix(query, filter: filter, limit: limit, serial: false).prefix) }
             try await warmSearch()
         }
-        let query = SearchQuery(input)
         while let arena = searchArena {
             try Task.checkCancellation()
             let revision = searchRevision
             let now = clock.now.timeIntervalSinceReferenceDate
-            let hot = arena.search(input, filter: filter, limit: max(0, limit), now: now)
+            guard let (hot, sourceMatches) = arena.search(query, filter: filter, limit: limit, now: now) else {
+                continuation.yield(.emptySource)
+                return
+            }
             let page = hot.page
             guard let pattern = query.trigramPattern else {
                 continuation.yield(page)
                 return
             }
-            if incremental { continuation.yield(page) }
+            if incremental { continuation.yield(page.prefix) }
             let combined = try await database.read { db in
-                try arena.supplement(hot, in: db, pattern: pattern, query: query, now: now)
+                try arena.supplement(hot, in: db, pattern: pattern, query: query, sourceMatches: sourceMatches, now: now)
             }
             try Task.checkCancellation()
             guard revision == searchRevision else { continue }
-            if !incremental || combined != page { continuation.yield(combined) }
+            if !incremental || combined != page.prefix { continuation.yield(combined) }
             return
         }
     }

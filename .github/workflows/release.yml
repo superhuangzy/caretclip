@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Match the release tag to the app version
+      - name: Match the release tag to the app version and prepare notes
         id: version
         run: |
           version=$(awk '$1 == "MARKETING_VERSION" { print $3 }' Config/AppIdentity.xcconfig)
@@ -34,6 +34,21 @@ jobs:
             exit 1
           fi
           echo "ref=refs/tags/v$version" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/release"
+          notes="$RUNNER_TEMP/release/ReleaseNotes.md"
+          if [[ -f "docs/releases/v$version.md" ]]; then
+            sed -n '/^### Changes$/,$p' "docs/releases/v$version.md" > "$notes"
+            test -s "$notes"
+          else
+            cat > "$notes" <<'NOTES'
+          CaretClip uses an ad-hoc signature. Drag the app to Applications and try opening it.
+          If macOS 15 Sequoia blocks this build and you trust its source, choose **System Settings → Privacy & Security → Open Anyway**.
+          After an update, use **CaretClip → Settings → General** to reset and grant Accessibility access again if needed.
+
+          CaretClip 使用本地签名。拖到「应用程序」并尝试打开。若 macOS 15 Sequoia 拦截且已确认来源可信，请前往「系统设置 → 隐私与安全性 → 仍要打开」。
+          更新后若自动粘贴失效，请在 CaretClip「设置 → 通用」中重置并重新授予辅助功能权限。
+          NOTES
+          fi
       - name: Install XcodeGen and select Xcode 16.4
         run: |
           brew install xcodegen
@@ -57,6 +72,7 @@ jobs:
             ${{ runner.temp }}/release/SHA256SUMS.txt
             ${{ runner.temp }}/release/Casks/caretclip.rb
             ${{ runner.temp }}/release/CaretClipBench.md
+            ${{ runner.temp }}/release/ReleaseNotes.md
           if-no-files-found: error
 
   publish:
@@ -94,14 +110,7 @@ jobs:
           fi
           gh release create "$GITHUB_REF_NAME" "$name.dmg" "$name.zip" SHA256SUMS.txt \
             --verify-tag --title "CaretClip $GITHUB_REF_NAME" \
-            --generate-notes --notes-file - <<'NOTES'
-          CaretClip uses an ad-hoc signature. Drag the app to Applications and try opening it.
-          If macOS 15 Sequoia blocks this build and you trust its source, choose **System Settings → Privacy & Security → Open Anyway**.
-          After an update, use **CaretClip → Settings → General** to reset and grant Accessibility access again if needed.
-
-          CaretClip 使用本地签名。拖到「应用程序」并尝试打开。若 macOS 15 Sequoia 拦截且已确认来源可信，请前往「系统设置 → 隐私与安全性 → 仍要打开」。
-          更新后若自动粘贴失效，请在 CaretClip「设置 → 通用」中重置并重新授予辅助功能权限。
-          NOTES
+            --generate-notes --notes-file ReleaseNotes.md
       - name: Check whether the tap is configured
         id: tap
         env:

@@ -1,23 +1,6 @@
 import CaretClipCore
 import SwiftUI
 
-extension QuickPanelState {
-    var recentSectionID: UUID? { !isSearching && hits.first?.isPinned == true ? slots.first : nil }
-
-    func panelSize(capture: CaptureState, access: AccessibilityAccessState) -> CGSize {
-        let section: CGFloat = recentSectionID == nil ? 0 : 20
-        let list = min(316, max(110, CGFloat(hits.count) * 28 + section + 8))
-        let bannerCount = [capture != .active, preferences.showsAccessBanner(access), pendingDeletion != nil].filter(\.self).count
-        return CGSize(width: 340, height: 62 + list + 26 + CGFloat(bannerCount) * 28)
-    }
-}
-
-extension PanelPlacement {
-    var sidePreviewFrame: CGRect {
-        previewFrame(size: CGSize(width: 348, height: min(410, max(280, frame.height))))
-    }
-}
-
 final class PanelWindow: NSPanel {
     var onResign: (() -> Void)?
 

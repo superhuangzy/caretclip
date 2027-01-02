@@ -31,6 +31,7 @@ final class AppContainer {
     let capture: CaptureCoordinator
     let paste: PasteCoordinator
     let panel: QuickPanelState
+    private let workspace: any WorkspaceMonitor
     private let shortcuts = GlobalShortcuts()
     private let savePreferences: (AppPreferences) -> Void
     private let startedAt: Date
@@ -60,13 +61,18 @@ final class AppContainer {
 
     enum PanelEvent { case show, hotKeyDown, modifiersReleased }
     var onPanelEffect: ((QuickPanelEffect) async -> Void)?
-    var panelInput: () -> (hasMarkedText: Bool, characterPickerVisible: Bool) = { (false, false) }
+    let panelInput: QuickPanelInput
     var statusItemFrame: () -> CGRect? = { nil }
     var showSettings: (() -> Void)?
     var showGeneralSettings: (() -> Void)?
     var showWelcome: (() -> Void)?
     private(set) var isRestarting = false
     let panelEvents = PanelEventQueue()
+
+    static func loadPreferences(from defaults: UserDefaults) throws -> AppPreferences {
+        guard let data = defaults.data(forKey: "preferences") else { return AppPreferences() }
+        return try PropertyListDecoder().decode(AppPreferences.self, from: data)
+    }
 
     convenience init(loginItem: any LoginItemClient, startedAt: Date) throws {
         let defaults = UserDefaults(suiteName: AppIdentity.current.defaultsDomain) ?? .standard
@@ -75,8 +81,7 @@ final class AppContainer {
             catch { DiagnosticCategory.storage.log.error("Preference encoding failed") }
         }
         let decoder = PropertyListDecoder()
-        var preferences = try defaults.data(forKey: "preferences").map { try decoder.decode(AppPreferences.self, from: $0) } ?? AppPreferences()
-        AppShortcut.removePanelConflicts(in: &preferences)
+        let preferences = try Self.loadPreferences(from: defaults)
         let cache = defaults.data(forKey: "releaseCache").flatMap { try? decoder.decode(ReleaseCache.self, from: $0) }
         let updates = GitHubReleaseChecker(http: URLSessionHTTPClient(), scheduler: SystemScheduler(), clock: SystemClock(),
                                            cache: cache ?? ReleaseCache()) { save($0, key: "releaseCache") }
@@ -87,7 +92,7 @@ final class AppContainer {
 
     init(loginItem: any LoginItemClient, startedAt: Date, preferences: AppPreferences, updates: any UpdateCheckingService,
          store: ClipStore, pasteboard: any PasteboardClient, accessibility: any AccessibilityProbe,
-         savePreferences: @escaping (AppPreferences) -> Void)
+         workspace: (any WorkspaceMonitor)? = nil, savePreferences: @escaping (AppPreferences) -> Void)
     {
         self.loginItem = loginItem
         self.startedAt = startedAt
@@ -95,10 +100,11 @@ final class AppContainer {
         self.updates = updates
         self.store = store
         self.accessibility = accessibility
+        self.workspace = workspace ?? SystemWorkspaceMonitor(pasteboard: pasteboard)
         self.savePreferences = savePreferences
         let pipeline = CapturePipeline(pasteboard: pasteboard, clock: clock)
         capture = CaptureCoordinator(
-            pipeline: pipeline, workspace: SystemWorkspaceMonitor(pasteboard: pasteboard),
+            pipeline: pipeline, workspace: self.workspace,
             scheduler: scheduler, power: SystemPowerActivityController()
         ) { [store] clip in
             do {
@@ -110,6 +116,7 @@ final class AppContainer {
         }
         paste = PasteCoordinator(pipeline: pipeline, accessibility: accessibility, resolver: keyboard, poster: SystemPasteEventPoster(), files: files)
         panel = QuickPanelState(clock: clock, scheduler: scheduler)
+        panelInput = QuickPanelInput(panel: panel, keyboard: keyboard)
     }
 
     func start() async {
@@ -229,13 +236,14 @@ final class AppContainer {
 
     func sendPanelEvent(_ event: PanelEvent) {
         guard !stopped else { return }
+        let host = event == .modifiersReleased ? nil : workspace.frontmostApplication
         panelEvents.enqueue { [self] in
             guard !stopped else { return }
-            await handlePanelEvent(event)
+            await handlePanelEvent(event, host: host)
         }
     }
 
-    private func handlePanelEvent(_ event: PanelEvent) async {
+    private func handlePanelEvent(_ event: PanelEvent, host: ClipSource?) async {
         let opening = !panel.isVisible && event != .modifiersReleased
         let interval = opening ? ClipInterval.panelOpen.begin() : nil
         defer { interval?.end() }
@@ -248,19 +256,21 @@ final class AppContainer {
         switch event {
         case .show:
             guard !panel.isVisible else { return }
-            panel.open(pointer: NSEvent.mouseLocation, preferences: preferences)
+            panel.open(pointer: NSEvent.mouseLocation, preferences: preferences, host: host)
             effect = .open
         case .hotKeyDown:
-            effect = panel.hotKeyDown(pointer: NSEvent.mouseLocation, preferences: preferences)
+            effect = panel.hotKeyDown(pointer: NSEvent.mouseLocation, preferences: preferences, host: host)
         case .modifiersReleased:
-            let input = panelInput()
+            let input = panelInput.composition
             effect = panel.modifiersReleased(hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
         }
         if effect == .open {
             DiagnosticCategory.panel.log.debug("Opening history")
+            let revision = panel.queryRevision
             do {
                 let first = try await store.searchPrefix("", limit: .max)
-                panel.apply(first, query: "", filter: .all)
+                guard panel.isVisible, revision == panel.queryRevision else { return }
+                if !first.hits.isEmpty { panel.apply(first, query: "", filter: .all, revision: revision) }
             } catch {
                 DiagnosticCategory.search.log.error("Initial history query failed")
             }

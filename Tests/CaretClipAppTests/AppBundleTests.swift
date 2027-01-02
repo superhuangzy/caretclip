@@ -119,11 +119,11 @@ struct AdvancingClock: _Concurrency.Clock {
     func check() async { status = .upToDate }
 }
 
-@MainActor private struct AppServicesTests {
-    let updates = TestUpdates()
-    let login = TestLoginItem()
+@MainActor struct AppServicesTests {
+    private let updates = TestUpdates()
+    private let login = TestLoginItem()
 
-    func withApp(_ exercise: (AppContainer) async throws -> Void) async throws {
+    func withApp(workspace: (any WorkspaceMonitor)? = nil, _ exercise: (AppContainer) async throws -> Void) async throws {
         let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ClipStore(dataDirectory: root, thumbnailDirectory: root.appending(component: "thumbs"), clock: TestClock())
@@ -131,9 +131,32 @@ struct AdvancingClock: _Concurrency.Clock {
         defer { board.releaseGlobally() }
         let app = AppContainer(loginItem: login, startedAt: TestClock().now, preferences: AppPreferences(),
                                updates: updates, store: store, pasteboard: SystemPasteboardClient(board),
-                               accessibility: DeniedAccess(), savePreferences: { _ in })
+                               accessibility: TestAccess(), workspace: workspace, savePreferences: { _ in })
         try await exercise(app)
         try await store.close()
+    }
+
+    @Test func statusAndHotKeyKeepTheHostFromBeforeOpeningWorkWasQueued() async throws {
+        final class Workspace: WorkspaceMonitor {
+            var frontmostApplication = ClipSource.unknown
+            let isLowPowerModeEnabled = false
+            let isScreenAwake = true
+            func observe(_: @escaping @MainActor @Sendable (WorkspaceEvent) -> Void) -> Cancellation { {} }
+        }
+        let workspace = Workspace()
+        try await withApp(workspace: workspace) { app in
+            for useHotKey in [false, true] {
+                let host = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
+                workspace.frontmostApplication = host
+                if useHotKey { app.sendPanelEvent(.hotKeyDown) } else { app.showHistory() }
+                workspace.frontmostApplication = .unknown
+                await app.panelEvents.pending?.value
+                app.panel.handle(.currentApp)
+                #expect(app.panel.source == host)
+                app.panel.close()
+                #expect(app.panel.host == nil && app.panel.source == nil)
+            }
+        }
     }
 
     @Test func updateControlsWorkWithAServiceThatHasNoGitHubCache() async throws {

@@ -1,5 +1,41 @@
 import Foundation
 
+public extension ClipMatch {
+    static let sectionHeight: CGFloat = 20
+
+    func rowHeight(filter: ClipFilter) -> CGFloat {
+        guard kind == .image else { return 28 }
+        return filter == .images ? 60 : 48
+    }
+}
+
+package extension Sequence<ClipMatch> {
+    func listHeight(filter: ClipFilter, hasSection: Bool) -> CGFloat {
+        var height = 8 + (hasSection ? ClipMatch.sectionHeight : 0)
+        for hit in self {
+            height += hit.rowHeight(filter: filter)
+            if height >= 316 { return 316 }
+        }
+        return Swift.max(110, height)
+    }
+}
+
+public extension QuickPanelState {
+    var recentSectionID: UUID? { !isSearching && hits.first?.isPinned == true ? slots.first : nil }
+
+    func panelSize(capture: CaptureState, access: AccessibilityAccessState) -> CGSize {
+        let list = hits.listHeight(filter: filter, hasSection: recentSectionID != nil)
+        let bannerCount = [capture != .active, preferences.showsAccessBanner(access), pendingDeletion != nil].filter(\.self).count
+        return CGSize(width: 340, height: 62 + list + 26 + CGFloat(bannerCount) * 28)
+    }
+}
+
+public extension PanelPlacement {
+    var sidePreviewFrame: CGRect {
+        previewFrame(size: CGSize(width: 348, height: min(410, max(280, frame.height))))
+    }
+}
+
 public struct PanelScreen: Sendable {
     public let frame: CGRect
     public let visibleFrame: CGRect

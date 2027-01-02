@@ -5,27 +5,36 @@ struct QuickPanelRow: View {
     let hit: ClipMatch
     unowned let controller: QuickPanelController
     @State private var loaded: Clip?
+    @State private var highlight: (key: RowHighlightCache.Key, row: RowHighlight)?
     @State private var icon: NSImage?
+    @State private var thumbnail: PreviewImage?
     @State private var hasMissingFiles = false
     @State private var hovering = false
 
     private var panel: QuickPanelState { controller.app.panel }
-    private var clip: Clip? { loaded ?? controller.firstPage[hit.id] }
+    private var clip: Clip? { loaded?.id == hit.id ? loaded : controller.firstPage[hit.id] }
     private var selected: Bool { panel.selectedID == hit.id }
+    private var height: CGFloat { hit.rowHeight(filter: panel.filter) }
     private var showActions: Bool { hovering && selected && !panel.isKeyboardNavigating }
 
     var body: some View {
+        let key = clip == nil ? nil : controller.rowRequest(for: hit)
+        let row = highlight?.key == key ? highlight?.row : nil
         HStack(spacing: 5) {
             Button {
                 controller.input.send(.click(hit.id))
             } label: {
                 HStack(spacing: 5) {
-                    leading.frame(width: 24, height: 18)
-                    Text(title)
-                        .font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                        .truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    badges
+                    leading
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        title(row)
+                            .font(.system(size: 12.5, weight: selected ? .medium : .regular))
+                        if hit.kind == .image, let clip {
+                            imageDetails(clip, row: row)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    badges(row)
                     if !showActions {
                         if hit.isPinned {
                             Image(systemName: "pin.fill").font(.system(size: 9))
@@ -39,7 +48,7 @@ struct QuickPanelRow: View {
                         }
                     }
                 }
-                .frame(height: 28)
+                .frame(height: height)
                 .contentShape(Rectangle())
             }
             if showActions {
@@ -51,7 +60,7 @@ struct QuickPanelRow: View {
         .lineLimit(1)
         .foregroundStyle(selected ? Color.white : .primary)
         .padding(.horizontal, 7)
-        .frame(height: 28)
+        .frame(height: height)
         .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         .padding(.horizontal, 5)
         .contentShape(Rectangle())
@@ -68,23 +77,36 @@ struct QuickPanelRow: View {
             }
         }
         .task(id: hit.id) { await load() }
+        .task(id: key) {
+            guard let key, let clip else {
+                highlight = nil
+                return
+            }
+            await controller.highlight(clip, for: key) { highlight = (key, $0) }
+        }
         .onDisappear {
             loaded = nil
+            highlight = nil
             icon = nil
+            thumbnail = nil
+            hasMissingFiles = false
+            hovering = false
         }
     }
 
-    private var title: String {
-        guard let clip else { return "…" }
-        if let metadata = clip.imageMetadata {
-            return "\(metadata.uti.split(separator: ".").last?.uppercased() ?? "")  \(metadata.width) × \(metadata.height)"
+    @ViewBuilder
+    private func title(_ row: RowHighlight?) -> some View {
+        if let row {
+            PanelMatchText(row: row, selected: selected)
+                .truncationMode(row.ranges.isEmpty && !row.hasLeadingEllipsis ? .middle : .tail)
+        } else {
+            Text(clip.map(RowHighlight.title) ?? "…").truncationMode(.middle)
         }
-        return clip.previewTitle.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
     private func action(_ key: QuickPanelKey, name: String, shortcut: String, symbol: String) -> some View {
         Button { controller.rowAction(key, id: hit.id) } label: {
-            Image(systemName: symbol).font(.system(size: 11)).frame(width: 18, height: 24).contentShape(Rectangle())
+            Image(systemName: symbol).font(.system(size: 11)).frame(width: 18, height: height).contentShape(Rectangle())
         }
         .accessibilityLabel(L10n.string(name))
         .help("\(L10n.string(name)) (\(shortcut))")
@@ -92,27 +114,53 @@ struct QuickPanelRow: View {
 
     @ViewBuilder
     private var leading: some View {
-        if let icon {
-            if hit.kind == .image {
-                Image(nsImage: icon).resizable().scaledToFill().frame(width: 24, height: 18)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
-            } else {
-                Image(nsImage: icon).resizable().scaledToFit()
-            }
+        if hit.kind == .image {
+            RowThumbnail(image: thumbnail, layout: thumbnailLayout, selected: selected)
         } else {
-            switch hit.kind {
-            case .image: Image(systemName: "photo")
-            case .plainText: Image(systemName: "app")
-            case .richText: Image(systemName: "doc.richtext.fill").foregroundStyle(selected ? Color.white : .orange)
-            case .fileList:
-                Image(systemName: clip?.fileSnapshots.first?.isDirectory == true ? "folder.fill" : "doc.fill")
-                    .foregroundStyle(selected ? Color.white : .blue)
+            Group {
+                if let icon {
+                    Image(nsImage: icon).resizable().scaledToFit()
+                } else if hit.kind == .richText {
+                    Image(systemName: "doc.richtext.fill").foregroundStyle(selected ? Color.white : .orange)
+                } else if hit.kind == .fileList {
+                    Image(systemName: clip?.fileSnapshots.first?.isDirectory == true ? "folder.fill" : "doc.fill")
+                        .foregroundStyle(selected ? Color.white : .blue)
+                } else {
+                    Image(systemName: "app")
+                }
             }
+            .frame(width: 24, height: 18)
         }
     }
 
+    private var thumbnailLayout: ThumbnailLayout {
+        ThumbnailLayout(filter: panel.filter, metadata: clip?.imageMetadata, thumbnail: thumbnail)
+    }
+
+    private func imageDetails(_ clip: Clip, row: RowHighlight?) -> some View {
+        let bytes = ByteCountFormatter.string(fromByteCount: clip.totalPayloadBytes, countStyle: .file)
+        return HStack(spacing: 0) {
+            Text(bytes + " · ")
+            PanelMatchText(clip.source.panelName, ranges: row?.sourceRanges ?? [], selected: selected)
+                .truncationMode(.middle)
+                .frame(minWidth: 28, alignment: .leading)
+                .layoutPriority(-1)
+            if thumbnailLayout.isTall {
+                Text(" · " + L10n.string("panel.imageTall"))
+            } else if thumbnailLayout.isWide {
+                Text(" · " + L10n.string("panel.imageWide"))
+            }
+            if thumbnail?.hasAlpha == true {
+                Text(" · " + L10n.string("panel.imageTransparent"))
+            }
+        }
+        .font(.system(size: 10))
+        .minimumScaleFactor(0.8)
+        .foregroundStyle(selected ? Color.white.opacity(0.8) : .secondary)
+    }
+
     @ViewBuilder
-    private var badges: some View {
+    private func badges(_ row: RowHighlight?) -> some View {
         if hit.kind == .richText {
             Text("RTF")
                 .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
@@ -124,27 +172,83 @@ struct QuickPanelRow: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                 .accessibilityLabel(L10n.string("panel.unavailable"))
         }
-        if let channel = hit.channel {
+        if hit.kind != .image, let clip, let row, !row.sourceRanges.isEmpty {
+            PanelMatchText(clip.source.panelName, ranges: row.sourceRanges, selected: selected)
+                .font(.system(size: 9))
+                .truncationMode(.middle)
+                .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
+                .frame(maxWidth: 78)
+                .layoutPriority(1)
+        }
+        if let channel = row == nil ? hit.channel : row?.badge {
             Text(channel.label).font(.system(size: 9)).foregroundStyle(selected ? Color.white.opacity(0.8) : .secondary)
         }
     }
 
     private func load() async {
         let app = controller.app
-        if clip == nil { loaded = try? await app.store.clips(for: [hit]).first }
+        if clip == nil {
+            guard let metadata = try? await app.store.clips(for: [hit]).first, !Task.isCancelled else { return }
+            loaded = metadata
+        }
         guard let clip, !Task.isCancelled else { return }
         switch hit.kind {
         case .image:
-            if let data = try? await app.store.thumbnail(for: hit.id), !Task.isCancelled { icon = NSImage(data: data) }
+            guard let data = try? await app.store.thumbnail(for: hit.id),
+                  let image = try? await PreviewImage.decode(data), !Task.isCancelled else { return }
+            thumbnail = image
         case .plainText:
             if case let .application(bundleID, _) = clip.source,
                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
             {
                 icon = NSWorkspace.shared.icon(forFile: url.path)
             }
-        case .fileList: hasMissingFiles = await !app.files.missingFileIndices(in: clip.fileSnapshots).isEmpty
+        case .fileList:
+            let missing = await app.files.missingFileIndices(in: clip.fileSnapshots)
+            if !Task.isCancelled { hasMissingFiles = !missing.isEmpty }
         case .richText: break
         }
+    }
+}
+
+private struct RowThumbnail: View {
+    let image: PreviewImage?
+    let layout: ThumbnailLayout
+    let selected: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+        Group {
+            if let image {
+                Image(decorative: image.cgImage, scale: 1)
+                    .resizable()
+                    .aspectRatio(layout.aspect, contentMode: layout.fillsSlot ? .fill : .fit)
+                    .background {
+                        if image.hasAlpha { checkerboard }
+                    }
+            } else {
+                Image(systemName: "photo")
+            }
+        }
+        .frame(width: layout.size.width, height: layout.size.height)
+        .background(Color.primary.opacity(0.06))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(selected ? Color.white.opacity(0.32) : Color.primary.opacity(0.16), lineWidth: 0.5))
+        .accessibilityHidden(true)
+    }
+
+    private var checkerboard: some View {
+        Canvas { context, size in
+            let tile: CGFloat = 4.5
+            var dark = Path()
+            for row in 0 ..< Int(ceil(size.height / tile)) {
+                for column in stride(from: row % 2, to: Int(ceil(size.width / tile)), by: 2) {
+                    dark.addRect(CGRect(x: CGFloat(column) * tile, y: CGFloat(row) * tile, width: tile, height: tile))
+                }
+            }
+            context.fill(dark, with: .color(.black.opacity(0.11)))
+        }
+        .background(Color(white: 0.92))
     }
 }
 

@@ -1,3 +1,4 @@
+import Carbon
 import CaretClipCore
 import SwiftUI
 #if canImport(KeyboardShortcutsCLT)
@@ -5,6 +6,10 @@ import SwiftUI
 #else
     import KeyboardShortcuts
 #endif
+
+enum SourceShortcutError: Error {
+    case missingModifier, conflict
+}
 
 enum AppShortcut: String, CaseIterable {
     case showHistory, togglePause, ignoreNextCopy
@@ -17,30 +22,83 @@ enum AppShortcut: String, CaseIterable {
         }
     }
 
-    @MainActor fileprivate var name: KeyboardShortcuts.Name {
-        .init(rawValue, default: self == .showHistory ? .init(.v, modifiers: [.shift, .command]) : nil)
+    @MainActor var name: KeyboardShortcuts.Name { .init(rawValue) }
+
+    @MainActor func applyRecording(_ shortcut: KeyboardShortcuts.Shortcut?, in preferences: inout AppPreferences) -> Bool {
+        let value = shortcut.map(HotKeyBinding.init)
+        if record(value, in: &preferences) { return true }
+        // Restoring a duplicate also unregisters the action that already owned that key.
+        name.shortcut = preferences[keyPath: binding]?.shortcut
+        KeyboardShortcuts.enable(Self.allCases.map(\.name))
+        return false
     }
 
-    @MainActor static func removePanelConflicts(in preferences: inout AppPreferences) {
-        for action in allCases where preferences[keyPath: action.binding]?.isPanelCommand == true {
-            preferences[keyPath: action.binding] = nil
-        }
-    }
-
-    @MainActor func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences) -> Bool {
+    @MainActor func record(_ value: HotKeyBinding?, in preferences: inout AppPreferences,
+                           keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> Bool
+    {
         if let value {
-            guard !value.isPanelCommand else { return false }
-            if Self.allCases.contains(where: { $0 != self && preferences[keyPath: $0.binding] == value }) { return false }
+            guard !Self.isTaken(value, in: preferences, keyboard: keyboard, excluding: self),
+                  keyboard.sourceBinding(for: preferences.sourceShortcut) != value else { return false }
         }
         preferences[keyPath: binding] = value
         return true
     }
+
+    @MainActor static func recordSource(_ shortcut: SourceShortcut, in preferences: inout AppPreferences,
+                                        keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> SourceShortcutError?
+    {
+        if let value = keyboard.sourceBinding(for: shortcut) {
+            let flags = value.shortcut.modifiers
+            guard !flags.isDisjoint(with: [.command, .option, .control]) else { return .missingModifier }
+            if isTaken(value, in: preferences, keyboard: keyboard) || keyboard.isInputKey(value) { return .conflict }
+        }
+        preferences.sourceShortcut = shortcut
+        return nil
+    }
+
+    @MainActor private static func isTaken(_ value: HotKeyBinding, in preferences: AppPreferences,
+                                           keyboard: SystemKeyboardLayoutKeyCodeResolver, excluding action: AppShortcut? = nil) -> Bool
+    {
+        guard let code = CGKeyCode(exactly: value.carbonKeyCode) else { return true }
+        let flags = value.shortcut.modifiers
+        return keyboard.panelShortcut(code: code, flags: flags) != nil || keyboard.previewShortcut(code: code, flags: flags) != nil
+            || allCases.contains { $0 != action && preferences[keyPath: $0.binding] == value }
+    }
+}
+
+extension SystemKeyboardLayoutKeyCodeResolver {
+    fileprivate func isInputKey(_ binding: HotKeyBinding) -> Bool {
+        let key = binding.carbonKeyCode
+        switch key {
+        case kVK_ANSI_0, kVK_Space, kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape,
+             kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow,
+             kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2, kVK_ANSI_Keypad3, kVK_ANSI_Keypad4,
+             kVK_ANSI_Keypad5, kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9:
+            return true
+        default:
+            return Self.slotKeys.contains(key) || (binding.shortcut.modifiers == .command &&
+                "acvxz".contains { keyCode(for: $0) == CGKeyCode(exactly: key) })
+        }
+    }
+
+    func sourceBinding(for shortcut: SourceShortcut) -> HotKeyBinding? {
+        switch shortcut {
+        case .default:
+            keyCode(for: "a", command: false).map { HotKeyBinding(carbonKeyCode: Int($0), carbonModifiers: optionKey) }
+        case let .custom(binding): binding
+        case .disabled: nil
+        }
+    }
 }
 
 extension HotKeyBinding {
-    @MainActor fileprivate var isPanelCommand: Bool {
-        guard let code = CGKeyCode(exactly: carbonKeyCode) else { return false }
-        return SystemKeyboardLayoutKeyCodeResolver().panelShortcut(code: code, flags: shortcut.modifiers) != nil
+    fileprivate init(_ shortcut: KeyboardShortcuts.Shortcut) {
+        self.init(carbonKeyCode: shortcut.carbonKeyCode, carbonModifiers: shortcut.carbonModifiers)
+    }
+
+    @MainActor init?(event: NSEvent) {
+        guard event.type == .keyDown, let shortcut = KeyboardShortcuts.Shortcut(event: event) else { return nil }
+        self.init(shortcut)
     }
 
     fileprivate var shortcut: KeyboardShortcuts.Shortcut {
@@ -129,12 +187,50 @@ struct ShortcutRecorder: View {
     }
 
     private func changed(_ shortcut: KeyboardShortcuts.Shortcut?) {
-        let value = shortcut.map { HotKeyBinding(carbonKeyCode: $0.carbonKeyCode, carbonModifiers: $0.carbonModifiers) }
-        if !action.record(value, in: &preferences) {
-            action.name.shortcut = preferences[keyPath: action.binding]?.shortcut
-            KeyboardShortcuts.enable(AppShortcut.allCases.map(\.name))
-            conflict = true
+        conflict = !action.applyRecording(shortcut, in: &preferences)
+    }
+}
+
+@MainActor @Observable
+final class SourceShortcutRecorder {
+    private var monitor: Any?
+    private var suspended: [KeyboardShortcuts.Name] = []
+    var isRecording: Bool { monitor != nil }
+    var error: SourceShortcutError?
+
+    func start(in app: AppContainer) {
+        guard !isRecording else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            guard let self else { return event }
+            guard event.type == .keyDown else {
+                stop()
+                return event
+            }
+            if event.isARepeat { return nil }
+            if event.keyCode == kVK_Escape, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]) {
+                stop()
+            } else if let binding = HotKeyBinding(event: event) {
+                save(.custom(binding), in: app)
+            }
+            return nil
         }
+        guard isRecording else { return }
+        // Let a conflicting global key reach this local recorder instead of running its action.
+        suspended = AppShortcut.allCases.map(\.name).filter(KeyboardShortcuts.isEnabled(for:))
+        KeyboardShortcuts.disable(suspended)
+    }
+
+    func stop() {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        KeyboardShortcuts.enable(suspended)
+        suspended = []
+    }
+
+    func save(_ value: SourceShortcut, in app: AppContainer) {
+        stop()
+        error = AppShortcut.recordSource(value, in: &app.preferences)
     }
 }
 

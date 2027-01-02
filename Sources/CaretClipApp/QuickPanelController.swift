@@ -16,18 +16,19 @@ final class QuickPanelController {
     private var observations: [NSObjectProtocol] = []
     private var search: Task<Void, Never>?
     private var action: Task<Void, Never>?
-    private var query = ""
-    private var filter = ClipFilter.all
+    private var sourceMenu: NSMenu?
+    private var loadingMenu: Task<Void, Never>?
+    private var searchRevision = 0
+    @ObservationIgnored private var highlights = RowHighlightCache()
 
     init(app: AppContainer) {
         self.app = app
-        input = QuickPanelInput(panel: app.panel, keyboard: app.keyboard)
+        input = app.panelInput
         preview = PreviewPanelController(app: app)
-        window.host(QuickPanelView(controller: self))
+        window.contentView = nil
         window.onResign = { [weak self] in self?.checkFocus() }
         preview.window.onResign = window.onResign
         input.onEffect = { [weak self] in self?.dispatch($0) }
-        app.panelInput = { [weak input] in input?.composition ?? (false, false) }
         app.onPanelEffect = { [self] effect in
             if effect == .open {
                 // A fast reopen must not receive the previous paste in its search editor.
@@ -42,37 +43,40 @@ final class QuickPanelController {
 
     private func show() async {
         generation += 1
+        let opening = generation
+        let revision = state.queryRevision
         hud.hide()
         installMonitors()
         let screens = NSScreen.screens.map { PanelScreen(frame: $0.frame, visibleFrame: $0.visibleFrame) }
         let size = state.panelSize(capture: app.capture.state, access: app.access)
-        async let rows = app.store.clips(for: Array(state.hits.prefix(12)))
+        async let rows = app.store.clips(for: state.firstPageMatches)
         let resolved = await PanelPlacement.resolve(
             strategy: app.preferences.placement, probe: app.accessibility, screens: screens,
             pointer: NSEvent.mouseLocation, size: size, statusItem: app.statusItemFrame()
         )
         let clips = await (try? rows) ?? []
-        guard state.isVisible else { return }
+        guard generation == opening, state.isVisible else { return }
         guard let resolved else {
             dismiss()
             return
         }
-        firstPage = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+        if revision == state.queryRevision {
+            firstPage = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
+        }
         placement = resolved
+        if window.contentView == nil { window.host(QuickPanelView(controller: self)) }
         window.setFrame(resolved.frame, display: true)
         window.contentView?.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
         window.makeKey()
         input.focus()
         window.displayIfNeeded()
-        refresh()
         synchronize()
     }
 
     private func refresh() {
         search?.cancel()
-        query = state.query
-        filter = state.filter
+        searchRevision = state.queryRevision
         search = Task { [state, store = app.store] in
             do { try await state.refresh(in: store, live: true) }
             catch {
@@ -81,12 +85,20 @@ final class QuickPanelController {
         }
     }
 
-    private func synchronize() {
-        guard var placement, state.isVisible else { return }
+    func synchronize() {
+        guard state.isVisible else { return }
         let size = withObservationTracking {
             _ = state.query
+            _ = state.source
+            _ = state.queryRevision
             _ = state.filter
+            _ = state.hits
+            _ = state.slots
+            _ = state.counts
+            _ = state.searchFailed
+            _ = state.pendingDeletion
             _ = state.preview.mode
+            _ = state.preview.documentRevision
             _ = state.selectedID
             return state.panelSize(capture: app.capture.state, access: app.access)
         } onChange: { [weak self, generation] in
@@ -96,8 +108,9 @@ final class QuickPanelController {
                 self.synchronize()
             }
         }
-        if query != state.query || filter != state.filter { refresh() }
-        if !state.counts.isEmpty {
+        if search == nil || searchRevision != state.queryRevision { refresh() }
+        guard var placement else { return }
+        if !state.isRefreshing {
             placement.resize(height: size.height)
             self.placement = placement
             if window.frame != placement.frame { window.setFrame(placement.frame, display: true) }
@@ -116,6 +129,10 @@ final class QuickPanelController {
 
     func dismiss(cancelAction: Bool = true) {
         generation += 1
+        loadingMenu?.cancel()
+        loadingMenu = nil
+        sourceMenu?.cancelTracking()
+        sourceMenu = nil
         if cancelAction {
             app.panelEvents.cancelPending()
             action?.cancel()
@@ -134,12 +151,39 @@ final class QuickPanelController {
         window.orderOut(nil)
         placement = nil
         firstPage = [:]
+        highlights.removeAll()
+    }
+
+    func rowRequest(for hit: ClipMatch) -> RowHighlightCache.Key? {
+        let query = state.searchQuery
+        guard query.hasFreeTerms else { return nil }
+        return RowHighlightCache.Key(id: hit.id, query: query, channel: hit.channel)
+    }
+
+    func highlight(_ clip: Clip, for key: RowHighlightCache.Key, update: (RowHighlight) -> Void) async {
+        guard !Task.isCancelled, state.isVisible,
+              key == RowHighlightCache.Key(id: clip.id, query: state.searchQuery, channel: key.channel) else { return }
+        if let cached = highlights[key] {
+            update(cached)
+            return
+        }
+        let revision = state.queryRevision
+        var row = await key.highlight(clip)
+        guard !Task.isCancelled, revision == state.queryRevision else { return }
+        if row.needsPlainText {
+            update(row)
+            guard let text = try? await app.store.loadPlainText(clip.id), !Task.isCancelled, revision == state.queryRevision else { return }
+            row = await key.highlight(clip, plainText: text)
+            guard !Task.isCancelled, revision == state.queryRevision else { return }
+        }
+        highlights[key] = row
+        update(row)
     }
 
     private func checkFocus() {
         guard state.isVisible else { return }
         Task { @MainActor [weak self, generation] in
-            guard let self, self.generation == generation, !window.isKeyWindow, !preview.window.isKeyWindow,
+            guard let self, self.generation == generation, sourceMenu == nil, !window.isKeyWindow, !preview.window.isKeyWindow,
                   !input.composition.characterPickerVisible else { return }
             dismiss()
         }
@@ -148,20 +192,20 @@ final class QuickPanelController {
     private func installMonitors() {
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let global = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in
-            guard let self, !input.composition.characterPickerVisible else { return }
+            guard let self, sourceMenu == nil, !input.composition.characterPickerVisible else { return }
             let point = NSEvent.mouseLocation
             if window.isVisible, window.frame.contains(point) { return }
             if preview.window.isVisible, preview.window.frame.contains(point) { return }
             dismiss()
         }) { monitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: clicks.union([.keyDown, .keyUp]), handler: { [weak self] event in
-            guard let self else { return event }
+            guard let self, sourceMenu == nil else { return event }
             let target = event.window ?? NSApp.keyWindow
             let internalWindow = target === window || target === preview.window
             if event.type == .keyDown || event.type == .keyUp {
                 guard internalWindow else { return event }
-                let document = state.preview.mode != .hidden && preview.window.isVisible ? preview.textView : nil
-                return input.handle(event, preview: document) ? nil : event
+                let current = preview.isCurrent && preview.window.isVisible ? preview : nil
+                return input.handle(event, preview: current?.textView, onShortcut: current?.onShortcut) ? nil : event
             }
             if !internalWindow, !input.composition.characterPickerVisible { dismiss() }
             return event
@@ -179,9 +223,29 @@ final class QuickPanelController {
         }
     }
 
+    @objc func showSourceMenu(_ button: NSButton) {
+        guard input.acceptsActions, sourceMenu == nil else { return }
+        loadingMenu?.cancel()
+        loadingMenu = Task { [weak self, store = app.store, generation] in
+            do {
+                let groups = try await store.sourceGroups()
+                guard let self, !Task.isCancelled, self.generation == generation,
+                      button.window === window, input.acceptsActions else { return }
+                let menu = input.sourceMenu(groups)
+                sourceMenu = menu
+                menu.popUp(positioning: nil, at: CGPoint(x: 0, y: button.isFlipped ? button.bounds.height : 0), in: button)
+                guard self.generation == generation, state.isVisible else { return }
+                sourceMenu = nil
+                window.makeKey()
+                input.focus()
+            } catch {
+                if !Task.isCancelled { DiagnosticCategory.search.log.error("Source menu unavailable") }
+            }
+        }
+    }
+
     func rowAction(_ key: QuickPanelKey, id: UUID) {
-        let composition = input.composition
-        guard !composition.hasMarkedText, !composition.characterPickerVisible else { return }
+        guard input.acceptsActions else { return }
         dispatch(state.rowAction(key, for: id))
     }
 
@@ -191,13 +255,15 @@ final class QuickPanelController {
         case .openSettings:
             dismiss()
             app.showSettings?()
-        case let .scrollPreview(up): preview.scroll(up: up)
+        case let .scrollPreview(up, page):
+            if preview.isCurrent { preview.scrollView?.scrollPreview(up: up, page: page) }
         case .paste, .setPinned, .delete:
             guard action == nil else { return }
-            action = Task {
+            action = Task { [revision = state.queryRevision] in
                 defer { action = nil }
                 do {
                     try Task.checkCancellation()
+                    guard state.queryRevision == revision else { return }
                     try await perform(effect)
                 } catch {
                     guard !Task.isCancelled, !(error is CancellationError) else { return }
@@ -221,8 +287,17 @@ final class QuickPanelController {
             }
             return
         case let .setPinned(id, pinned): try await app.store.setPinned(pinned, for: id)
-        case let .delete(id, confirmed): try await state.performDelete(id, confirmed: confirmed, store: app.store)
+        case let .delete(id, confirmed):
+            try await state.performDelete(id, confirmed: confirmed, store: app.store)
+            highlights.remove(id)
         default: return
         }
+    }
+}
+
+private extension RowHighlightCache.Key {
+    /// File lists and deep excerpts can require scanning thousands of characters off the main actor.
+    func highlight(_ clip: Clip, plainText: String? = nil) async -> RowHighlight {
+        RowHighlight(clip, key: self, plainText: plainText)
     }
 }

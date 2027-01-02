@@ -17,14 +17,20 @@ custom_rules:
     message: "Use a privacy-aware logger in production code."
     severity: error
   no_public_clip_data:
-    regex: '(?i)\\#*\([^"\\]*(?:clip|pasteboard|payload|text|content|title|path|file|url|query|search|keyword|term|snippet|preview|html|rtf)[^"\\]*,\s*privacy\s*:\s*\.public\b'
+    regex: '(?i)\\#*\([^"\\]*(?:clip|pasteboard|payload|text|content|title|path|file|url|query|search|keyword|term|snippet|preview|html|rtf|sourceName|displayName|panelName|bundleID|appName|keyCode)[^"\\]*,\s*privacy\s*:\s*\.public\b'
     excluded_match_kinds: [comment, doccomment]
-    message: "Keep clip contents, file paths and searches private."
+    message: "Keep clip contents, paths, searches, source apps and key codes private."
     severity: error
   no_panel_key_equivalent:
     regex: '\.keyboardShortcut\s*\(\s*(?:KeyEquivalent\s*)?\.\s*(?:return|escape)\b'
     excluded_match_kinds: [comment, doccomment, string]
     message: "Handle Quick Panel Return and Escape in the IME-aware key handler."
+    severity: error
+  no_textkit1_layout_manager:
+    included: '(^|/)(Sources/CaretClipApp/|App/)'
+    regex: '\.\s*layoutManager\b'
+    excluded_match_kinds: [comment, doccomment, string]
+    message: "Use .textLayoutManager to keep previews in TextKit 2."
     severity: error
   tis_main_actor:
     # Keep TIS in a small explicitly isolated function, outside any nested closure.

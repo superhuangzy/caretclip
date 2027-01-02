@@ -8,6 +8,7 @@ import Testing
     #expect(preferences.showHistoryShortcut == HotKeyBinding(carbonKeyCode: 9, carbonModifiers: 768))
     #expect(preferences.pauseShortcut == nil)
     #expect(preferences.ignoreNextShortcut == nil)
+    #expect(preferences.sourceShortcut == .default)
     #expect(preferences.holdToCycle)
     #expect(preferences.placement == .caretFirst)
     #expect(preferences.defaultPaste == .autoPaste)
@@ -20,6 +21,32 @@ import Testing
     #expect(preferences.checkForUpdates)
     let data = try PropertyListEncoder().encode(preferences)
     #expect(try PropertyListDecoder().decode(AppPreferences.self, from: data) == preferences)
+}
+
+@Test(arguments: ["v1.0.3-cleared", "v1.0.3-command-g"])
+func upgradingPreferencesAddsOnlyTheDefaultSourceShortcut(fixture: String) throws {
+    let url = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../Fixtures/\(fixture).plist")
+    let data = try Data(contentsOf: url)
+    let decoder = PropertyListDecoder()
+    let preferences = try decoder.decode(AppPreferences.self, from: data)
+    #expect(preferences.sourceShortcut == .default)
+    let saved = try PropertyListEncoder().encode(preferences)
+    #expect(try decoder.decode(AppPreferences.self, from: saved) == preferences)
+
+    let original = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary)
+    var upgraded = try #require(PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any])
+    upgraded.removeValue(forKey: "sourceShortcut")
+    #expect(original.isEqual(to: upgraded))
+}
+
+@Test func sourceShortcutPreservesExplicitChoicesAcrossRestarts() throws {
+    var preferences = AppPreferences()
+    let custom = HotKeyBinding(carbonKeyCode: 13, carbonModifiers: 0x1800)
+    for shortcut in [SourceShortcut.custom(custom), .disabled, .default] {
+        preferences.sourceShortcut = shortcut
+        let saved = try PropertyListEncoder().encode(preferences)
+        #expect(try PropertyListDecoder().decode(AppPreferences.self, from: saved) == preferences)
+    }
 }
 
 @Test func persistedPrivacyValidatesTypesAndRestoresOnlyMissingPresets() throws {

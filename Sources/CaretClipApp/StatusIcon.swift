@@ -1,7 +1,7 @@
 import AppKit
 import CaretClipCore
 
-enum StatusIcon: String {
+enum StatusIcon: String, CaseIterable {
     case active, paused, ignoreNextCopy, accessDenied
 
     init(_ state: CaptureState) {

@@ -10,7 +10,7 @@ struct QuickPanelView: View {
     unowned let controller: QuickPanelController
     private var app: AppContainer { controller.app }
     private var panel: QuickPanelState { app.panel }
-    @State private var source = ""
+    @State private var source: ClipSource?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,13 +29,16 @@ struct QuickPanelView: View {
     private var search: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            PanelSearchField(input: controller.input, query: panel.query)
+            if let source = panel.source {
+                SourceChip(source: source) { controller.input.chooseSource(nil) }
+            }
+            PanelSearchField(input: controller.input, query: panel.searchQuery)
                 .frame(height: 22)
             if panel.phase == .cycling {
                 Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Color.accentColor)
             } else if !panel.query.isEmpty {
                 Button {
-                    guard !controller.input.composition.hasMarkedText else { return }
+                    guard controller.input.acceptsActions else { return }
                     panel.query = ""
                     controller.input.focus()
                 } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
@@ -52,6 +55,7 @@ struct QuickPanelView: View {
             ForEach(ClipFilter.allCases, id: \.self) { filter in
                 let active = panel.filter == filter
                 Button {
+                    guard controller.input.acceptsActions else { return }
                     panel.filter = filter
                     controller.input.focus()
                 } label: {
@@ -69,7 +73,9 @@ struct QuickPanelView: View {
             }
             Spacer(minLength: 0)
             Text("\(panel.counts[panel.filter, default: 0])")
-                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary)
+                .font(.system(size: 10, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
+            SourceFilterButton(controller: controller, name: panel.sourceName)
+                .frame(width: 22, height: 19)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.85)
@@ -81,26 +87,11 @@ struct QuickPanelView: View {
 
     @ViewBuilder
     private var history: some View {
-        if panel.hits.isEmpty {
-            VStack(spacing: 6) {
-                if panel.isSearching {
-                    Text(L10n.string("panel.noMatches", panel.query.clipDisplayText))
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                    Text(L10n.string("panel.clearSearchHint"))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else if panel.filter == .all {
-                    Text(L10n.string("panel.empty")).fontWeight(.medium)
-                    Text(L10n.string("panel.emptyHint")).foregroundStyle(.secondary)
-                } else {
-                    Text(L10n.string(panel.filter == .pinned ? "panel.emptyPinned" : "panel.emptyCategory"))
-                }
-            }
-            .lineLimit(3)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if panel.isRefreshing {
+            Color.clear
+        } else if panel.hits.isEmpty {
+            let message = panel.emptyMessage
+            PanelEmptyState(title: message.title, hint: message.hint)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -116,7 +107,7 @@ struct QuickPanelView: View {
                                     .foregroundStyle(.tertiary)
                                     .font(.system(size: 9.5, weight: .medium))
                                     .padding(.horizontal, 10)
-                                    .frame(height: 20)
+                                    .frame(height: ClipMatch.sectionHeight)
                                 }
                                 QuickPanelRow(hit: hit, controller: controller)
                             }
@@ -138,10 +129,20 @@ struct QuickPanelView: View {
         HStack(spacing: 8) {
             Text("↵ " + L10n.string(panel.preferences.defaultPaste == .autoPaste ? "panel.paste" : "panel.copy"))
             Text("⇧↵ " + L10n.string("panel.plainText"))
-            Text("␣ " + L10n.string("panel.preview"))
+            Text((panel.query.isEmpty ? "␣ " : "⌘Y ") + L10n.string("panel.preview"))
             Text("⌥P " + L10n.string("panel.pin"))
             Spacer(minLength: 0)
-            Text(source).truncationMode(.middle).foregroundStyle(.tertiary).layoutPriority(-1)
+            if let source, panel.selectedID != nil, !panel.isRefreshing {
+                let help = panel.source == nil ? L10n.string("panel.filterByApp", source.panelName) : L10n.string("panel.clearSource")
+                Button {
+                    controller.input.chooseSource(source, toggle: true)
+                } label: {
+                    PanelMatchText(source: source, query: panel.searchQuery).truncationMode(.middle)
+                }
+                .layoutPriority(-1)
+                .accessibilityLabel(source.panelName)
+                .help(help)
+            }
         }
         .font(.system(size: 10))
         .lineLimit(1)
@@ -150,14 +151,14 @@ struct QuickPanelView: View {
         .frame(height: 26)
         .overlay(alignment: .top) { Divider().opacity(0.55) }
         .task(id: panel.selectedID) {
-            source = ""
+            source = nil
             guard let id = panel.selectedID else { return }
             if let clip = controller.firstPage[id] {
-                source = clip.source.panelName
+                source = clip.source
             } else if let hit = panel.hits.first(where: { $0.id == id }),
                       let clip = try? await app.store.clips(for: [hit]).first, !Task.isCancelled
             {
-                source = clip.source.panelName
+                source = clip.source
             }
         }
     }
@@ -244,5 +245,97 @@ struct QuickPanelView: View {
         .padding(.horizontal, 10)
         .frame(height: 28)
         .background(Color.accentColor.opacity(0.08))
+    }
+}
+
+struct PanelEmptyState: View {
+    let title: String
+    let hint: String?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).lineLimit(2).truncationMode(.middle)
+            if let hint {
+                Text(hint).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension QuickPanelState {
+    var sourceName: String? { source?.panelName ?? searchQuery.sourceValue?.clipDisplayText }
+
+    var emptyMessage: (title: String, hint: String?) {
+        let hint: String? = if !query.isEmpty { L10n.string("panel.clearSearchHint") }
+        else if source != nil { L10n.string("panel.clearSourceHint") }
+        else if filter == .all { L10n.string("panel.emptyHint") }
+        else { nil }
+
+        if searchFailed { return (L10n.string("storage.error"), query.isEmpty && source == nil ? nil : hint) }
+        if let sourceName, sourceIsEmpty { return (L10n.string("panel.emptySource", sourceName), hint) }
+        if sourceName != nil, counts[.all, default: 0] > 0 { return (L10n.string("panel.emptyFilters"), hint) }
+        if isSearching { return (L10n.string("panel.noMatches", searchQuery.freeText.clipDisplayText), hint) }
+        if filter == .all { return (L10n.string("panel.empty"), hint) }
+        return (L10n.string(filter == .pinned ? "panel.emptyPinned" : "panel.emptyCategory"), hint)
+    }
+}
+
+private struct SourceChip: View {
+    let source: ClipSource
+    let clear: () -> Void
+    @State private var icon: NSImage?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Group {
+                if let icon { Image(nsImage: icon).resizable() } else { Image(systemName: "app") }
+            }
+            .frame(width: 14, height: 14)
+            .accessibilityHidden(true)
+            Text(source.panelName)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(source.panelName)
+            Button(action: clear) {
+                Image(systemName: "xmark.circle.fill").frame(width: 16, height: 20).contentShape(Rectangle())
+            }
+            .accessibilityLabel(L10n.string("panel.clearSource"))
+            .help(L10n.string("panel.clearSource"))
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 5)
+        .frame(width: 104, height: 22)
+        .background(Color.accentColor.opacity(0.15), in: Capsule())
+        .task(id: source.bundleID) {
+            icon = source.bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        }
+    }
+}
+
+private struct SourceFilterButton: NSViewRepresentable {
+    unowned let controller: QuickPanelController
+    let name: String?
+
+    func makeNSView(context _: Context) -> NSButton {
+        let button = NSButton()
+        button.target = controller
+        button.action = #selector(QuickPanelController.showSourceMenu)
+        button.refusesFirstResponder = true
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.image = NSImage(systemSymbolName: "line.3.horizontal.decrease.circle", accessibilityDescription: nil)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context _: Context) {
+        let label = name.map { L10n.string("panel.filteredBySource", $0) } ?? L10n.string("panel.filterBySource")
+        button.setAccessibilityLabel(label)
+        button.toolTip = label
+        button.contentTintColor = name == nil ? .secondaryLabelColor : .controlAccentColor
     }
 }

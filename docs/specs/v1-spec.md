@@ -1,5 +1,7 @@
 # CaretClip v1.0.0 完整设计规格
 
+> 本文记录 v1.0 的设计基线。v1.1 的来源筛选、快捷键、命中定位、图片预览与验收标准见 [CaretClip v1.1.0 增量设计规格](v1.1-spec.md)。
+
 **CaretClip** 是一款面向开源直装分发（DMG / Homebrew Cask）的非沙盒 macOS 14.0+（Sonoma）纯原生剪贴板历史工具，核心体验为轻量极速、键盘优先、中文拼音/IME 友好，以及在文本光标旁瞬时唤起的微型 **Quick Panel**。
 
 ---

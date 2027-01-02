@@ -81,7 +81,35 @@ extension Benchmark {
         }
         metrics.append(Metric(.capture, "5K PNG thumbnail", samples: times, budget: 100))
         metrics.append(Metric(.capture, "5K phys_footprint Δ", samples: deltas, unit: "MB", budget: 10, check: .max))
-        try await metrics.append(contentsOf: preview(store, id: saved.id))
+        try await metrics.append(contentsOf: preview(store, clip: saved))
+        return metrics
+    }
+
+    func imagePreviews(_ store: ClipStore) async throws -> [Metric] {
+        var metrics: [Metric] = []
+        for (width, height, budget) in [(1200, 12000, 60.0), (7000, 7000, 120.0)] {
+            let payload = try autoreleasepool { try Corpus.png(width: width, height: height, alpha: true) }
+            let name = "\(width)×\(height) decode"
+            guard case let .image(bytes, _) = payload else { throw BenchmarkError.invalidSample(name) }
+            let original = CGSize(width: width, height: height)
+            let tall = height > width
+            let expected = tall ? original : CGSize(width: 6000, height: 6000)
+            var times: [Double] = []
+            for _ in 0 ..< samples {
+                let start = Stopwatch()
+                let image = try await PreviewImage.decode(bytes)
+                times.append(start.ms)
+                let texture = image.cgImage
+                guard image.originalPixelSize == original, image.hasAlpha,
+                      CGSize(width: texture.width, height: texture.height) == expected
+                else { throw BenchmarkError.invalidSample(name) }
+            }
+            metrics.append(Metric(.highlightAndPreview, name, samples: times, budget: budget))
+            if tall {
+                let saved = try await store.save(CapturedClip(payload: payload, source: .unknown, copiedAt: Corpus().now))
+                try await metrics.append(contentsOf: preview(store, clip: saved, prefix: "1200×12000 "))
+            }
+        }
         return metrics
     }
 }
