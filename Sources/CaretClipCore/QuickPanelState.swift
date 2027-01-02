@@ -283,7 +283,8 @@ public final class QuickPanelState {
         guard isCurrent() else { throw CancellationError() }
         let moveToTop = preferences.moveToTop
         let outcome = try await coordinator.perform(action, clip: clip, defaultPaste: preferences.defaultPaste,
-                                                    forcePaste: forcePaste, ifCurrent: isCurrent) {
+                                                    forcePaste: forcePaste, ifCurrent: isCurrent)
+        {
             close()
             dismiss()
         }

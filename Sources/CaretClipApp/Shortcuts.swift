@@ -45,7 +45,7 @@ enum AppShortcut: String, CaseIterable {
     }
 
     @MainActor static func recordSource(_ shortcut: SourceShortcut, in preferences: inout AppPreferences,
-                                       keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> SourceShortcutError?
+                                        keyboard: SystemKeyboardLayoutKeyCodeResolver = .init()) -> SourceShortcutError?
     {
         if let value = keyboard.sourceBinding(for: shortcut) {
             let flags = value.shortcut.modifiers
