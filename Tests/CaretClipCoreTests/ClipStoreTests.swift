@@ -4,6 +4,8 @@ import GRDB
 import ImageIO
 import Testing
 
+// Keep independent WAL fixtures from consuming the concurrency test's two-second budget.
+@Suite(.serialized)
 final class ClipStoreTests {
     let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     var data: URL { root.appending(component: "data") }
