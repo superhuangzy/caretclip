@@ -15,6 +15,7 @@ let package = Package(
         .library(name: "CaretClipApp", targets: ["CaretClipApp"]),
         .executable(name: "CaretClipDev", targets: ["CaretClipDev"]),
         .executable(name: "CaretClipBench", targets: ["CaretClipBench"]),
+        .executable(name: "CaretClipV11Prototype", targets: ["CaretClipV11Prototype"]),
     ],
     traits: ["SwiftUIRecorder", .default(enabledTraits: usesCLT ? [] : ["SwiftUIRecorder"])],
     dependencies: [
@@ -36,6 +37,7 @@ let package = Package(
         ),
         .executableTarget(name: "CaretClipDev", dependencies: ["CaretClipApp"]),
         .executableTarget(name: "CaretClipBench", dependencies: ["CaretClipCore"]),
+        .executableTarget(name: "CaretClipV11Prototype", dependencies: ["CaretClipCore"]),
         .testTarget(name: "CaretClipCoreTests", dependencies: ["CaretClipCore", "CaretClipBench"]),
         .testTarget(name: "CaretClipAppTests", dependencies: ["CaretClipApp"]),
     ],
