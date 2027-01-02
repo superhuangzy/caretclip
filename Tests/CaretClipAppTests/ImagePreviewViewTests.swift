@@ -186,6 +186,37 @@ struct ImagePreviewViewTests {
         }
     }
 
+    @Test func markedTextSuppressesToolbarDoubleClickAndCommandScrollZoom() async throws {
+        try await AppServicesTests().withApp { app in
+            let clip = try await app.store.save(image())
+            let controller = QuickPanelController(app: app)
+            defer { controller.dismiss() }
+            app.panel.open()
+            try await app.panel.refresh(in: app.store)
+            app.panel.handle(.togglePreview)
+            let scroll = try await show(clip.id, in: controller.preview)
+            let window = PanelWindow()
+            window.contentView = controller.input.makeField()
+            controller.input.focus()
+            let editor = try #require(controller.input.editor)
+            editor.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0),
+                                 replacementRange: NSRange(location: NSNotFound, length: 0))
+            try #require(editor.hasMarkedText())
+            let fit = scroll.magnification
+            scroll.zoom(.zoomIn)
+            #expect(scroll.magnification == fit)
+            try scroll.mouseDown(with: mouse(.leftMouseDown, in: controller.preview.window, at: .zero, clicks: 2))
+            #expect(scroll.magnification == fit)
+            let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 30, wheel2: 0, wheel3: 0))
+            wheel.flags = .maskCommand
+            try scroll.scrollWheel(with: #require(NSEvent(cgEvent: wheel)))
+            #expect(scroll.magnification == fit && !app.panel.preview.isInteracting)
+            editor.unmarkText()
+            scroll.zoom(.zoomIn)
+            #expect(scroll.magnification > fit)
+        }
+    }
+
     @Test func doubleClickKeepsThePointUnderTheCursorInBothDirections() async throws {
         try await AppServicesTests().withApp { app in
             let clip = try await app.store.save(image())

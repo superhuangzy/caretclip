@@ -5,7 +5,8 @@ import CaretClipCore
 final class PreviewImageScrollView: NSScrollView {
     private var geometry: ImagePreviewGeometry?
     private let imageView = ImageDocumentView()
-    private weak var panel: QuickPanelState?
+    private weak var input: QuickPanelInput?
+    private var panel: QuickPanelState? { input?.panel }
     private var dragPoint: CGPoint?
     private var scrolling = false
 
@@ -37,8 +38,8 @@ final class PreviewImageScrollView: NSScrollView {
     override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    func display(_ image: PreviewImage, panel: QuickPanelState) {
-        self.panel = panel
+    func display(_ image: PreviewImage, input: QuickPanelInput) {
+        self.input = input
         imageView.image = image
         needsLayout = true
     }
@@ -80,7 +81,7 @@ final class PreviewImageScrollView: NSScrollView {
     }
 
     func zoom(_ shortcut: PreviewShortcut, around anchor: CGPoint? = nil) {
-        guard var geometry else { return }
+        guard input?.acceptsActions == true, var geometry else { return }
         switch shortcut {
         case .zoomIn, .zoomOut: geometry.step(zoomIn: shortcut == .zoomIn)
         case .resetZoom: geometry.toggle(around: anchor)
@@ -116,7 +117,7 @@ final class PreviewImageScrollView: NSScrollView {
         guard var geometry else { return }
         let zooming = event.modifierFlags.contains(.command)
         let phase = event.momentumPhase.isEmpty ? event.phase : event.momentumPhase
-        if phase.contains(.cancelled) || (zooming && !event.momentumPhase.isEmpty) {
+        if phase.contains(.cancelled) || (zooming && (!event.momentumPhase.isEmpty || input?.acceptsActions != true)) {
             scrolling = false
             endInteraction()
             return
@@ -180,7 +181,7 @@ final class PreviewImageScrollView: NSScrollView {
         }
         scrolling = false
         finishDrag(at: NSEvent.mouseLocation)
-        panel = nil
+        input = nil
         imageView.image = nil
         imageView.layer?.contents = nil
         documentView = nil

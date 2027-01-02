@@ -61,7 +61,7 @@ final class AppContainer {
 
     enum PanelEvent { case show, hotKeyDown, modifiersReleased }
     var onPanelEffect: ((QuickPanelEffect) async -> Void)?
-    var panelInput: () -> (hasMarkedText: Bool, characterPickerVisible: Bool) = { (false, false) }
+    let panelInput: QuickPanelInput
     var statusItemFrame: () -> CGRect? = { nil }
     var showSettings: (() -> Void)?
     var showGeneralSettings: (() -> Void)?
@@ -116,6 +116,7 @@ final class AppContainer {
         }
         paste = PasteCoordinator(pipeline: pipeline, accessibility: accessibility, resolver: keyboard, poster: SystemPasteEventPoster(), files: files)
         panel = QuickPanelState(clock: clock, scheduler: scheduler)
+        panelInput = QuickPanelInput(panel: panel, keyboard: keyboard)
     }
 
     func start() async {
@@ -260,7 +261,7 @@ final class AppContainer {
         case .hotKeyDown:
             effect = panel.hotKeyDown(pointer: NSEvent.mouseLocation, preferences: preferences, host: host)
         case .modifiersReleased:
-            let input = panelInput()
+            let input = panelInput.composition
             effect = panel.modifiersReleased(hasMarkedText: input.hasMarkedText, characterPickerVisible: input.characterPickerVisible)
         }
         if effect == .open {

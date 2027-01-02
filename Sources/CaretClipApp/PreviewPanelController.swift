@@ -4,7 +4,8 @@ import SwiftUI
 @MainActor @Observable
 final class PreviewPanelController {
     let window = PanelWindow()
-    private let state: QuickPanelState
+    private let input: QuickPanelInput
+    private var state: QuickPanelState { input.panel }
     private let store: ClipStore
     private let files: any FileExistenceProbing
     private let scheduler: any CaretClipCore.Scheduler
@@ -20,7 +21,7 @@ final class PreviewPanelController {
     @ObservationIgnored var onShortcut: ((PreviewShortcut) -> Void)?
 
     init(app: AppContainer) {
-        state = app.panel
+        input = app.panelInput
         store = app.store
         files = app.files
         scheduler = app.scheduler
@@ -48,7 +49,7 @@ final class PreviewPanelController {
                 if clip.clip.kind == .image {
                     document = state.preview.decodedImage.map { image in
                         let scroll = PreviewImageScrollView(frame: .zero)
-                        scroll.display(image, panel: state)
+                        scroll.display(image, input: input)
                         onShortcut = { [weak scroll] in scroll?.zoom($0) }
                         return scroll
                     }

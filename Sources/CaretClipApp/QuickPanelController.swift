@@ -23,13 +23,12 @@ final class QuickPanelController {
 
     init(app: AppContainer) {
         self.app = app
-        input = QuickPanelInput(panel: app.panel, keyboard: app.keyboard)
+        input = app.panelInput
         preview = PreviewPanelController(app: app)
         window.contentView = nil
         window.onResign = { [weak self] in self?.checkFocus() }
         preview.window.onResign = window.onResign
         input.onEffect = { [weak self] in self?.dispatch($0) }
-        app.panelInput = { [weak input] in input?.composition ?? (false, false) }
         app.onPanelEffect = { [self] effect in
             if effect == .open {
                 // A fast reopen must not receive the previous paste in its search editor.
