@@ -84,7 +84,16 @@ public struct RowHighlight: Sendable, Equatable {
             Array(repeating: [], count: terms.count)
         }
         sourceRanges = source.flatMap(\.self).mergedRanges
-        var body = Self.aligned(in: title, terms: terms, fallback: channel != .exact)
+        let displayTerms = clip.imageMetadata.map { image in
+            terms.map { term in
+                if term.folded == image.uti.lowercased(), let format = image.uti.split(separator: ".").last {
+                    return SearchQuery.Term(String(format))
+                }
+                guard term.folded.contains("×"), term.folded != "×" else { return term }
+                return SearchQuery.Term(term.folded.replacingOccurrences(of: "×", with: " × "))
+            }
+        } ?? terms
+        var body = Self.aligned(in: title, terms: displayTerms, fallback: channel != .exact)
         let missing = terms.indices.filter { body[$0].isEmpty && (channel != .source || source[$0].isEmpty) }
         let loadable = (clip.kind == .plainText || clip.kind == .richText) && !missing.isEmpty
         needsPlainText = loadable && plainText == nil
@@ -101,12 +110,14 @@ public struct RowHighlight: Sendable, Equatable {
             let payload = clip.kind == .fileList ? ClipPayload.fileList(clip.fileSnapshots) : .plainText(plainText ?? "")
             let prefix = Self.singleLine(payload.searchPrefix.clipDisplayText)
             let matches = Self.aligned(in: prefix, terms: terms, fallback: channel != .exact)
-            if missing.contains(where: { !matches[$0].isEmpty }) {
-                title = prefix
-                body = matches
-            } else if let plainText, let excerpt = Self.excerpt(plainText, matching: missing.map { terms[$0] }) {
+            if let plainText, missing.contains(where: { matches[$0].isEmpty }),
+               let excerpt = Self.excerpt(plainText, matching: missing.map { terms[$0] })
+            {
                 (title, omitted) = excerpt
                 body = Self.aligned(in: title, terms: terms)
+            } else if missing.contains(where: { !matches[$0].isEmpty }) {
+                title = prefix
+                body = matches
             }
         }
         let start = Self.windowStart(in: title, body: body)

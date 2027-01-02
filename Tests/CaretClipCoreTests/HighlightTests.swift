@@ -25,6 +25,13 @@ extension ClipStoreTests {
 }
 
 struct HighlightTests {
+    @Test func deepRowIncludesNearbyTermsAcrossTheHotPrefixBoundary() {
+        let text = String(repeating: "x", count: 496) + " blue " + String(repeating: "x", count: 13) + " green"
+        let clip = CapturedClip(payload: .plainText(text), source: .unknown, copiedAt: .now).clip
+        let row = RowHighlight(clip, freeText: "blue green", channel: .exact, plainText: text)
+        #expect(row.ranges.map { (row.text as NSString).substring(with: $0) } == ["blue", "green"])
+    }
+
     @Test func repeatedFreeWordsDoNotChangeWhichWindowCoversTheMostDistinctTerms() {
         let gap = String(repeating: "-", count: 45)
         let text = gap + "red tan" + gap + "blue green"
@@ -154,6 +161,11 @@ struct HighlightTests {
                                 source: .application(bundleID: "sample", displayName: "Png Editor"), copiedAt: .now).clip
         let row = RowHighlight(clip, freeText: "png 800", channel: .exact)
         #expect(row.text == "PNG  1200 × 800")
+        for query in ["1200×800", "png 1200×800", "public.png 1200×800"] {
+            let dimensions = RowHighlight(clip, freeText: query, channel: .exact)
+            let painted = dimensions.ranges.map { (dimensions.text as NSString).substring(with: $0) }
+            #expect(painted == (query.contains("png") ? ["PNG", "1200 × 800"] : ["1200 × 800"]))
+        }
         #expect(row.ranges == [NSRange(location: 0, length: 3), NSRange(location: 12, length: 3)])
         #expect(row.sourceRanges == [NSRange(location: 0, length: 3)])
         #expect(!row.needsPlainText)
