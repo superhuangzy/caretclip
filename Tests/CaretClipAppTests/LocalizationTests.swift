@@ -1,6 +1,7 @@
 @testable import CaretClipApp
 import CaretClipCore
 import Foundation
+import SwiftUI
 import Testing
 
 private func strings(_ language: String) throws -> [String: String] {
@@ -87,6 +88,35 @@ func clearingSearchHintsSurviveQueryAndSourceTruncation(_ language: String) thro
     for key in ["panel.noMatches", "panel.emptySource"] {
         let title = try #require(localized[key])
         #expect(title.contains("%@") && !title.contains("Esc"), "\(key)")
+    }
+}
+
+@MainActor @Test(arguments: ["en", "zh-Hans"])
+func emptyPanelRendersTheWholeEscapeHintBelowLongTitles(_ language: String) throws {
+    let localized = try strings(language)
+    func inkSize(_ view: some View, belowTitle: Bool) throws -> CGSize {
+        let renderer = ImageRenderer(content: view.font(.system(size: 11)).frame(width: 340, height: 110))
+        renderer.scale = 2
+        let image = try #require(renderer.cgImage)
+        // The secondary line is separated from the two-line title by six points.
+        let region = CGRect(x: 0, y: 122, width: 680, height: 98)
+        let bitmap = try NSBitmapImageRep(cgImage: belowTitle ? #require(image.cropping(to: region)) : image)
+        var ink = CGRect.null
+        for y in 0 ..< bitmap.pixelsHigh {
+            for x in 0 ..< bitmap.pixelsWide where (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.05 {
+                ink = ink.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
+        }
+        try #require(!ink.isNull)
+        return ink.size
+    }
+    for (titleKey, hintKey) in [("panel.noMatches", "panel.clearSearchHint"), ("panel.emptySource", "panel.clearSourceHint")] {
+        let format = try #require(localized[titleKey])
+        let title = String(format: format, String(repeating: "应用程序名称 Long Name ", count: 50))
+        let hint = try #require(localized[hintKey])
+        let reference = try inkSize(Text(hint).fixedSize().foregroundStyle(.secondary), belowTitle: false)
+        let actual = try inkSize(PanelEmptyState(title: title, hint: hint), belowTitle: true)
+        #expect(abs(actual.width - reference.width) <= 2 && abs(actual.height - reference.height) <= 2)
     }
 }
 

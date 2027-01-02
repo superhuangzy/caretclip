@@ -91,15 +91,7 @@ struct QuickPanelView: View {
             Color.clear
         } else if panel.hits.isEmpty {
             let message = panel.emptyMessage
-            VStack(spacing: 6) {
-                Text(message.title).lineLimit(2).truncationMode(.middle)
-                if let hint = message.hint {
-                    Text(hint).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PanelEmptyState(title: message.title, hint: message.hint)
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
@@ -253,6 +245,23 @@ struct QuickPanelView: View {
         .padding(.horizontal, 10)
         .frame(height: 28)
         .background(Color.accentColor.opacity(0.08))
+    }
+}
+
+struct PanelEmptyState: View {
+    let title: String
+    let hint: String?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).lineLimit(2).truncationMode(.middle)
+            if let hint {
+                Text(hint).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
