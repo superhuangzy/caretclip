@@ -52,11 +52,16 @@
 "menu.minimize" = "Minimize";
 "menu.zoom" = "Zoom";
 
-"panel.search" = "Search clipboard history…";
+"panel.search" = "Search history or app:…";
+"panel.searchInSource" = "Search in this source…";
+"panel.clearSource" = "Clear source filter";
 "panel.empty" = "No clipboard history yet";
 "panel.emptyHint" = "Copy text, images, or files and they will appear here.";
 "panel.noMatches" = "No clips matching “%@”";
 "panel.clearSearchHint" = "(press Esc to clear)";
+"panel.clearSourceHint" = "(press Esc to clear filter)";
+"panel.emptySource" = "No clips from “%@”";
+"panel.emptyFilters" = "No clips match the current filters";
 "panel.emptyCategory" = "No clips in this category";
 "panel.emptyPinned" = "No pinned clips yet (press ⌥P on any clip to pin)";
 "panel.paused" = "Capture paused";
@@ -90,6 +95,11 @@
 "panel.unavailable" = "Unavailable";
 "panel.imageUnavailable" = "Image unavailable";
 "panel.unknownSource" = "Unknown Source";
+"panel.currentApp" = "Current App: %@";
+"panel.allSources" = "All Sources";
+"panel.filterBySource" = "Filter by Source";
+"panel.filteredBySource" = "Filtered by source: %@";
+"panel.filterByApp" = "Click to filter by “%@”";
 "panel.matchPinyin" = "Pinyin";
 "panel.matchInitials" = "Initials";
 "panel.matchSource" = "App";
@@ -132,6 +142,14 @@
 "behavior.togglePause" = "Pause or Resume Capture";
 "behavior.ignoreNextCopy" = "Ignore Next Copy";
 "behavior.shortcutConflict" = "This shortcut is already in use. Choose another.";
+"behavior.panelShortcuts" = "Panel Shortcuts";
+"behavior.panelShortcutsHint" = "Active only while the panel is open. Does not register a global hot key.";
+"behavior.currentApp" = "Filter to Current App";
+"behavior.recordShortcut" = "Record Shortcut";
+"behavior.pressShortcut" = "Press shortcut…";
+"behavior.clearShortcut" = "Clear shortcut";
+"behavior.resetDefault" = "Reset Default";
+"behavior.missingModifier" = "Include at least one modifier key (⌘, ⌥, or ⌃).";
 "behavior.holdToCycle" = "Hold Modifiers to Cycle Through Clips";
 "behavior.holdToCycleHint" = "Press the shortcut repeatedly, then release the modifiers to paste.";
 "behavior.placement" = "Panel Position";
@@ -145,8 +163,8 @@
 "behavior.copyOnlyHint" = "Press ⌘↵ to paste once.";
 "behavior.moveToTop" = "Move Reused Clips to Top";
 "behavior.preview" = "Side Preview";
-"behavior.spaceAndHover" = "Space or Hover";
-"behavior.spaceOnly" = "Space Only";
+"behavior.spaceAndHover" = "Keyboard or Hover";
+"behavior.spaceOnly" = "Keyboard Only (Space / ⌘Y)";
 
 "storage.maxCount" = "Clip Limit";
 "storage.retention" = "Keep History For";

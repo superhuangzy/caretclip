@@ -57,6 +57,7 @@ public final class QuickPanelState {
 
     private var deletionFallback: DeletionFallback?
     public private(set) var counts: [ClipFilter: Int] = [:]
+    public private(set) var sourceIsEmpty = false
     public var isRefreshing: Bool { isVisible && counts.isEmpty }
     public private(set) var queryRevision = 0
     public private(set) var slots: [UUID] = []
@@ -356,6 +357,7 @@ public final class QuickPanelState {
         hits = results.hits
         let selection = selectedID.flatMap { id in hits.first { $0.id == id } }
         counts = results.counts
+        sourceIsEmpty = results.sourceIsEmpty
         let searching = isSearching
         slots = hits.lazy.filter { searching || !$0.isPinned }.prefix(9).map(\.id)
         if selection?.isPinned != true { pendingDeletion = nil }
@@ -397,6 +399,7 @@ public final class QuickPanelState {
         hits = []
         slots = []
         counts = [:]
+        sourceIsEmpty = false
         deletionFallback = nil
         if preview.mode == .hidden { selectedID = nil }
         userSelected = false

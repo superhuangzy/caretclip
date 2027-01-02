@@ -49,11 +49,14 @@ public struct SearchQuery: Sendable {
 
     let terms: [Term]
     let mask: UInt64
+    private static var sourcePattern: Regex<(Substring, Substring?, Substring?)> {
+        /(?:^|\s)(?i:app:)(?:"([^"]*)"?|(\S*))/
+    }
 
     public init(_ input: String, source: ClipSource? = nil) {
         raw = input
         var typed: Substring?
-        let stripped = input.contains(":") ? input.replacing(/(?:^|\s)(?i:app:)(?:"([^"]*)"?|(\S*))/) { match in
+        let stripped = input.contains(":") ? input.replacing(Self.sourcePattern) { match in
             typed = match.1 ?? match.2
             return " "
         } : input
@@ -63,6 +66,23 @@ public struct SearchQuery: Sendable {
         selectedSource = sourceValue == nil ? source : nil
         terms = words.map { Term(String($0)) }
         mask = terms.reduce(0) { $0 | (Self.mask($1.text) & Self.mask($1.pinyin)) }
+    }
+
+    /// Map both UTF-16 endpoints through removal of app: fragments and intervening whitespace.
+    public func selectionInFreeText(_ selection: NSRange) -> NSRange {
+        guard raw != freeText else { return selection }
+        let words = raw.split(separator: Self.sourcePattern).flatMap { $0.split(whereSeparator: \.isWhitespace) }
+        func position(_ offset: Int) -> Int {
+            var start = 0
+            for word in words {
+                let range = NSRange(word.startIndex ..< word.endIndex, in: raw)
+                if offset <= NSMaxRange(range) { return start + max(0, offset - range.location) }
+                start += range.length + 1
+            }
+            return freeText.utf16.count
+        }
+        let start = position(selection.location)
+        return NSRange(location: start, length: position(NSMaxRange(selection)) - start)
     }
 
     /// A different term may match a hot field such as pinyin or source, so SQL only narrows candidates.
