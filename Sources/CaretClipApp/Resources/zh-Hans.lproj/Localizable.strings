@@ -100,6 +100,10 @@
 "panel.imageTall" = "长图";
 "panel.imageWide" = "超宽";
 "panel.imageTransparent" = "透明";
+"panel.zoomOut" = "缩小";
+"panel.zoomIn" = "放大";
+"panel.zoomLevel" = "当前缩放 %d%%，切换适配与 %d%%";
+"panel.zoomHelp" = "双击或按住 ⌘ 滚动缩放";
 "panel.unknownSource" = "未知来源";
 "panel.currentApp" = "仅看当前应用：%@";
 "panel.allSources" = "全部来源";

@@ -100,6 +100,10 @@
 "panel.imageTall" = "Tall";
 "panel.imageWide" = "Wide";
 "panel.imageTransparent" = "Transparent";
+"panel.zoomOut" = "Zoom Out";
+"panel.zoomIn" = "Zoom In";
+"panel.zoomLevel" = "Zoom %d%%, toggle Fit and %d%%";
+"panel.zoomHelp" = "Double-click or hold ⌘ and scroll to zoom";
 "panel.unknownSource" = "Unknown Source";
 "panel.currentApp" = "Current App: %@";
 "panel.allSources" = "All Sources";

@@ -44,12 +44,21 @@ final class PreviewPanelController {
                       let clip = try await state.loadPreview(in: store), !Task.isCancelled,
                       let self, isCurrent, documentRevision == revision else { return }
                 if case let .fileList(snapshots) = clip.payload { observe(snapshots, revision: revision) }
-                let text = clip.clip.kind == .image ? nil : PreviewTextScrollView(frame: .zero)
-                if let text {
-                    scrollView = text
+                let document: NSScrollView?
+                if clip.clip.kind == .image {
+                    document = state.preview.decodedImage.map { image in
+                        let scroll = PreviewImageScrollView(frame: .zero)
+                        scroll.display(image, panel: state)
+                        onShortcut = { [weak scroll] in scroll?.zoom($0) }
+                        return scroll
+                    }
+                } else {
+                    let text = PreviewTextScrollView(frame: .zero)
+                    document = text
                     onShortcut = { [weak text] in text?.jump($0) }
                 }
-                window.host(PreviewView(clip: clip, preview: state.preview, controller: self, text: text))
+                scrollView = document
+                window.host(PreviewView(clip: clip, controller: self, scroll: document))
             } catch {
                 guard !Task.isCancelled, let self, isCurrent, documentRevision == revision else { return }
                 DiagnosticCategory.panel.log.error("Preview unavailable")
@@ -69,6 +78,7 @@ final class PreviewPanelController {
     func hide() {
         guard documentRevision != nil else { return }
         window.orderOut(nil)
+        if isCurrent { state.preview.dismiss() }
         clear()
     }
 
@@ -80,9 +90,12 @@ final class PreviewPanelController {
         documentRevision = nil
         missing = []
         (scrollView as? PreviewTextScrollView)?.cancelFind()
+        let image = scrollView as? PreviewImageScrollView
+        image?.clear()
         scrollView = nil
         onShortcut = nil
         window.contentView = nil
+        if image != nil { CATransaction.flush() }
     }
 }
 
@@ -92,6 +105,7 @@ extension NSScrollView {
         let bounds = contentView.bounds
         let step = page ? bounds.height * 0.85 : 96 / magnification
         let y = bounds.minY + (up ? -step : step)
+        if let image = self as? PreviewImageScrollView { return image.pan(to: CGPoint(x: bounds.minX, y: y)) }
         contentView.scroll(to: CGPoint(x: bounds.minX, y: max(0, min(y, documentView.bounds.height - bounds.height))))
         reflectScrolledClipView(contentView)
     }
@@ -113,9 +127,8 @@ private struct PreviewView: View {
     }
 
     let clip: CapturedClip
-    let preview: PanelPreviewState
     unowned let controller: PreviewPanelController
-    let text: PreviewTextScrollView?
+    let scroll: NSScrollView?
     @State private var formatted = true
 
     private var kind: String {
@@ -141,10 +154,10 @@ private struct PreviewView: View {
                     .pickerStyle(.segmented)
                     .controlSize(.small)
                     .fixedSize()
-                } else if let image = clip.clip.imageMetadata {
-                    Text("\(image.width) × \(image.height)").monospacedDigit().foregroundStyle(.secondary)
+                } else if let image = scroll as? PreviewImageScrollView {
+                    ImageZoomControls(scroll: image)
                 }
-                if let text, let count = text.matchCount {
+                if let text = scroll as? PreviewTextScrollView, let count = text.matchCount {
                     Text(count).monospacedDigit().accessibilityLabel(text.matchDescription)
                     Button { text.jump(.previousMatch) } label: {
                         Image(systemName: "chevron.up")
@@ -163,13 +176,7 @@ private struct PreviewView: View {
             .frame(height: 32)
             Divider()
             Group {
-                if clip.clip.kind == .image {
-                    if let image = preview.fullImage {
-                        Image(decorative: image, scale: 1).resizable().scaledToFit().padding(10)
-                    } else {
-                        Text(L10n.string("panel.imageUnavailable"))
-                    }
-                } else if let text {
+                if let text = scroll as? PreviewTextScrollView {
                     let request = TextRequest(formatted: formatted, missing: controller.missing)
                     PreviewDocument(scroll: text)
                         .task(id: request) {
@@ -177,6 +184,10 @@ private struct PreviewView: View {
                             guard !Task.isCancelled, controller.isCurrent, controller.scrollView === text else { return }
                             text.display(document, query: controller.query)
                         }
+                } else if let scroll {
+                    PreviewDocument(scroll: scroll)
+                } else {
+                    Text(L10n.string("panel.imageUnavailable"))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,10 +205,33 @@ private struct PreviewView: View {
     }
 }
 
+private struct ImageZoomControls: View {
+    let scroll: PreviewImageScrollView
+
+    var body: some View {
+        if let size = scroll.originalPixelSize {
+            Text(verbatim: "\(Int(size.width)) × \(Int(size.height))").monospacedDigit().foregroundStyle(.secondary)
+        }
+        Button { scroll.zoom(.zoomOut) } label: { Image(systemName: "minus") }
+            .disabled(!scroll.canZoomOut)
+            .accessibilityLabel(L10n.string("panel.zoomOut"))
+            .help(L10n.string("panel.zoomOut") + " ⌘-")
+        Button { scroll.zoom(.resetZoom) } label: {
+            Text(verbatim: "\(scroll.zoomPercent)%").monospacedDigit().frame(minWidth: 34)
+        }
+        .accessibilityLabel(scroll.zoomDescription)
+        .help(scroll.zoomDescription + " ⌘0 · " + L10n.string("panel.zoomHelp"))
+        Button { scroll.zoom(.zoomIn) } label: { Image(systemName: "plus") }
+            .disabled(!scroll.canZoomIn)
+            .accessibilityLabel(L10n.string("panel.zoomIn"))
+            .help(L10n.string("panel.zoomIn") + " ⌘=")
+    }
+}
+
 private struct PreviewDocument: NSViewRepresentable {
-    let scroll: PreviewTextScrollView
+    let scroll: NSScrollView
 
-    func makeNSView(context _: Context) -> PreviewTextScrollView { scroll }
+    func makeNSView(context _: Context) -> NSScrollView { scroll }
 
-    func updateNSView(_: PreviewTextScrollView, context _: Context) {}
+    func updateNSView(_: NSScrollView, context _: Context) {}
 }
