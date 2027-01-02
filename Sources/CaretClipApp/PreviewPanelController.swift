@@ -182,7 +182,7 @@ private struct PreviewView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
-                Text(clip.clip.source.panelName).lineLimit(1).truncationMode(.middle)
+                PanelMatchText(source: clip.clip.source, query: controller.query).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Text(ByteCountFormatter.string(fromByteCount: clip.clip.totalPayloadBytes, countStyle: .file))
             }
