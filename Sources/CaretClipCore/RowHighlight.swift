@@ -52,12 +52,16 @@ public struct RowHighlight: Sendable, Equatable {
     public let needsPlainText: Bool
     public let hasLeadingEllipsis: Bool
 
-    public init(_ clip: Clip, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false, plainText: String? = nil) {
-        var title: String = if let metadata = clip.imageMetadata {
+    package static func title(for clip: Clip) -> String {
+        if let metadata = clip.imageMetadata {
             "\(metadata.uti.split(separator: ".").last?.uppercased() ?? "")  \(metadata.width) × \(metadata.height)"
         } else {
             Self.singleLine(clip.previewTitle)
         }
+    }
+
+    public init(_ clip: Clip, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false, plainText: String? = nil) {
+        var title = Self.title(for: clip)
         let terms = SearchQuery(freeText).highlightTerms
         let source: [[NSRange]] = if case let .application(_, name) = clip.source, !sourceFiltered {
             Self.aligned(in: name.clipDisplayText, terms: terms)

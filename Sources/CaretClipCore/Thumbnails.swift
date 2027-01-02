@@ -2,6 +2,29 @@ import Foundation
 import GRDB
 import ImageIO
 
+package struct ThumbnailLayout {
+    package let size: CGSize
+    package let aspect: CGFloat
+    package var fillsSlot: Bool { (0.5 ... 2.5).contains(aspect) }
+    package var isTall: Bool { aspect < 1 / 1.6 }
+    package var isWide: Bool { aspect > 2.6 }
+
+    package init(filter: ClipFilter, metadata: ImageMetadata?, thumbnail: PreviewImage?) {
+        size = filter == .images ? CGSize(width: 112, height: 48) : CGSize(width: 72, height: 38)
+        guard let metadata, metadata.width > 0, metadata.height > 0 else {
+            let pixels = thumbnail?.originalPixelSize ?? size
+            aspect = pixels.width / pixels.height
+            return
+        }
+        // ImageIO rotates the thumbnail. Use its orientation but retain the unrounded source dimensions.
+        let width = CGFloat(metadata.width)
+        let height = CGFloat(metadata.height)
+        let pixels = thumbnail?.originalPixelSize ?? CGSize(width: width, height: height)
+        let rotated = (pixels.width > pixels.height) != (width > height)
+        aspect = rotated ? height / width : width / height
+    }
+}
+
 extension ClipStore {
     private func imageURL(for id: UUID) throws -> URL? {
         try database.read { db in

@@ -40,6 +40,13 @@ private func strings(_ language: String) throws -> [String: String] {
 }
 
 @Test(arguments: ["en", "zh-Hans"])
+func imageRowLabels(_ language: String) throws {
+    let localized = try strings(language)
+    let labels = ["panel.imageTall", "panel.imageWide", "panel.imageTransparent"].compactMap { localized[$0] }
+    #expect(labels == (language == "en" ? ["Tall", "Wide", "Transparent"] : ["长图", "超宽", "透明"]))
+}
+
+@Test(arguments: ["en", "zh-Hans"])
 func clearingSearchHintSurvivesQueryTruncation(_ language: String) throws {
     let localized = try strings(language)
     let hint = try #require(localized["panel.clearSearchHint"])

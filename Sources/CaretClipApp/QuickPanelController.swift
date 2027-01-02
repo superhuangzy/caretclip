@@ -17,6 +17,7 @@ final class QuickPanelController {
     private var search: Task<Void, Never>?
     private var action: Task<Void, Never>?
     private var searchRevision = 0
+    @ObservationIgnored private var highlights = RowHighlightCache()
 
     init(app: AppContainer) {
         self.app = app
@@ -144,6 +145,34 @@ final class QuickPanelController {
         window.orderOut(nil)
         placement = nil
         firstPage = [:]
+        highlights.removeAll()
+    }
+
+    func rowRequest(for hit: ClipMatch) -> RowHighlightCache.Key? {
+        let query = state.searchQuery
+        guard query.hasFreeTerms else { return nil }
+        return RowHighlightCache.Key(id: hit.id, freeText: query.freeText, channel: hit.channel, sourceFiltered: query.hasSourceFilter)
+    }
+
+    func highlight(_ clip: Clip, for key: RowHighlightCache.Key, update: (RowHighlight) -> Void) async {
+        let query = state.searchQuery
+        guard !Task.isCancelled, state.isVisible, clip.id == key.id,
+              query.freeText == key.freeText, query.hasSourceFilter == key.sourceFiltered else { return }
+        if let cached = highlights[key] {
+            update(cached)
+            return
+        }
+        let revision = state.queryRevision
+        var row = await key.highlight(clip)
+        guard !Task.isCancelled, revision == state.queryRevision else { return }
+        if row.needsPlainText {
+            update(row)
+            guard let text = try? await app.store.loadPlainText(clip.id), !Task.isCancelled, revision == state.queryRevision else { return }
+            row = await key.highlight(clip, plainText: text)
+            guard !Task.isCancelled, revision == state.queryRevision else { return }
+        }
+        highlights[key] = row
+        update(row)
     }
 
     private func checkFocus() {
@@ -233,8 +262,17 @@ final class QuickPanelController {
             }
             return
         case let .setPinned(id, pinned): try await app.store.setPinned(pinned, for: id)
-        case let .delete(id, confirmed): try await state.performDelete(id, confirmed: confirmed, store: app.store)
+        case let .delete(id, confirmed):
+            try await state.performDelete(id, confirmed: confirmed, store: app.store)
+            highlights.remove(id)
         default: return
         }
+    }
+}
+
+private extension RowHighlightCache.Key {
+    /// File lists and deep excerpts can require scanning thousands of characters off the main actor.
+    func highlight(_ clip: Clip, plainText: String? = nil) async -> RowHighlight {
+        RowHighlight(clip, freeText: freeText, channel: channel, sourceFiltered: sourceFiltered, plainText: plainText)
     }
 }
