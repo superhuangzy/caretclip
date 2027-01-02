@@ -5,7 +5,7 @@
 CaretClip 是常驻菜单栏的 macOS 剪贴板历史工具。按 **⇧⌘V** 在文字光标旁打开 Quick Panel，按正文、来源应用或拼音搜索，直接粘贴回原来的应用。支持 **macOS 14 Sonoma 及以上版本**，适用于 Apple 芯片和 Intel Mac。
 
 <p align="center">
-  <img src="docs/screenshots/quick-panel-zh-cn.png" width="748" alt="Quick Panel 左侧显示置顶的周末出游计划和最近记录，右侧预览选中的帆船插画">
+  <img src="docs/screenshots/quick-panel-zh-cn.png" width="748" alt="Quick Panel 计数旁有来源筛选按钮，左侧置顶周末出游计划，右侧以 61% 的比例预览帆船插画">
 </p>
 
 可记录纯文本、富文本、图片和文件列表。输入 `zsyh` 或 `zhaoshangyinhang` 即可找到「招商银行」。用空格分隔多个词，可按任意顺序组合搜索。
@@ -13,7 +13,7 @@ CaretClip 是常驻菜单栏的 macOS 剪贴板历史工具。按 **⇧⌘V** �
 <details>
   <summary>查看拼音首字母搜索示例</summary>
   <p align="center">
-    <img src="docs/screenshots/pinyin-zh-cn.png" width="392" alt="在 Quick Panel 输入拼音首字母 zsyh，找到四条包含「招商银行」的记录">
+    <img src="docs/screenshots/pinyin-zh-cn.png" width="392" alt="输入拼音首字母 zsyh 后，四条记录中的「招商银行」均已高亮，底栏提示按 ⌘Y 预览">
   </p>
 </details>
 

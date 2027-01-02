@@ -5,7 +5,7 @@
 CaretClip keeps clipboard history on your Mac. Press **⇧⌘V** to open the Quick Panel near the text cursor, search by text, source app or Pinyin, and paste into the app you were using. It runs in the menu bar on **macOS 14 Sonoma or later**, on Apple silicon and Intel.
 
 <p align="center">
-  <img src="docs/screenshots/quick-panel-en.png" width="748" alt="Quick Panel with a pinned travel note, recent Clips and a side preview of the selected sailboat illustration">
+  <img src="docs/screenshots/quick-panel-en.png" width="748" alt="Quick Panel with the source filter beside the result count, a pinned travel note and a sailboat illustration previewed at 61% zoom">
 </p>
 
 Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find `招商银行`. Separate search terms with spaces to match them in any order.
@@ -13,7 +13,7 @@ Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find
 <details>
   <summary>See a Pinyin search example</summary>
   <p align="center">
-    <img src="docs/screenshots/pinyin-en.png" width="392" alt="The Pinyin initials zsyh match four Clips containing 招商银行 in the Quick Panel">
+    <img src="docs/screenshots/pinyin-en.png" width="392" alt="Searching for the Pinyin initials zsyh highlights 招商银行 in four Clips. The footer shows ⌘Y for preview.">
   </p>
 </details>
 
