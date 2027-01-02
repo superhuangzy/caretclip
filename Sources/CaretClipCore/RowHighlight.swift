@@ -53,6 +53,8 @@ public struct RowHighlight: Sendable, Equatable {
     public let hasLeadingEllipsis: Bool
 
     public init(_ clip: Clip, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false, plainText: String? = nil) {
+        let interval = ClipInterval.highlightAndPreview.begin()
+        defer { interval.end() }
         var title: String = if let metadata = clip.imageMetadata {
             "\(metadata.uti.split(separator: ".").last?.uppercased() ?? "")  \(metadata.width) × \(metadata.height)"
         } else {

@@ -50,12 +50,13 @@ struct Run: Encodable {
 struct BenchmarkReport: Encodable {
     let seed = Corpus.seed
     let runs: [Run]
-    let scope = "离线测量 Core 启动至首屏、暖池面板准备与合成锚点几何。内存为进程 phys_footprint，1 MB = 1,048,576 B。"
+    let scope = "离线测量 Core 启动至首屏、暖池面板准备、合成锚点几何、检索、采集、高亮与预览。内存为进程 phys_footprint，1 MB = 1,048,576 B。"
     let manual = [
         "状态栏就绪与首屏 50 条 ≤ 300 ms",
         "真实首帧 P95，L3 ≤ 25 ms，L1/L2 ≤ 50 ms，AX 单次硬超时 200 ms",
         "跨应用粘贴 P95 ≤ 60 ms，含焦点归还 20–40 ms，自身开销 ≤ 20 ms",
         "应用空闲 CPU ≤ 0.5%，唤醒 ≤ 3 次/秒，暂停、息屏和低电量唤醒趋近 0",
+        "TextKit 2 首处命中两段居中 ≤ 10 ms，误差 ≤ 1 pt。用活动监视器确认 1200×12000 长图放大到 4× 时无额外放大位图，关窗后内存即时回落",
     ]
 
     func exitStatus(for options: BenchmarkOptions) -> Int32 {

@@ -25,6 +25,8 @@ public struct PreviewHighlights: Sendable, Equatable {
     public var isCapped: Bool { matches.count == Self.limit }
 
     public init(_ text: String, freeText: String) {
+        let interval = ClipInterval.highlightAndPreview.begin()
+        defer { interval.end() }
         let terms = SearchQuery(freeText).highlightTerms
         guard !terms.isEmpty else {
             matches = []

@@ -27,12 +27,18 @@ jobs:
         run: |
           swift build
           swift test
-      - name: Guard against 50k search regressions
+      - name: Guard against 50k search and highlight regressions
         run: |
           swift run -c release CaretClipBench --scale 50k --format json > "$RUNNER_TEMP/bench.json"
           jq -e '
-            .runs[0].metrics | map(select(.interval == "search_tier1_and_tier2")) |
-            length == 9 and all(.p95 > 0 and .p95 < 100)
+            def under($limit): .p95 > 0 and .p95 < $limit;
+            def preview($name; $limit):
+              map(select(.interval == "highlight_and_preview" and .name == $name)) |
+              length == 1 and all(under($limit));
+            .runs[0] | .scale == "50k" and (.metrics |
+              (map(select(.interval == "search_tier1_and_tier2")) | length == 13 and all(under(100))) and
+              preview("15 mixed rows"; 30) and preview("500 KB exact scan"; 100)
+            )
           ' "$RUNNER_TEMP/bench.json"
       - name: Verify development app
         run: ./Scripts/package-dev-app.sh

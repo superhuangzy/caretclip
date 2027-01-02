@@ -13,6 +13,22 @@ public struct PreviewImage: Sendable {
     }
 
     public static func decode(_ bytes: Data) async throws -> PreviewImage {
+        try await PreviewDecoder.shared.decode(bytes)
+    }
+}
+
+/// A new selection may cancel a decode already inside ImageIO. Keep large working buffers from overlapping.
+private actor PreviewDecoder {
+    static let shared = PreviewDecoder()
+    private lazy var scaler = PreviewScaler()
+
+    func decode(_ bytes: Data) throws -> PreviewImage {
+        try autoreleasepool { try decodeImage(bytes) }
+    }
+
+    private func decodeImage(_ bytes: Data) throws -> PreviewImage {
+        let interval = ClipInterval.highlightAndPreview.begin()
+        defer { interval.end() }
         try Task.checkCancellation()
         var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
         guard let source = CGImageSourceCreateWithData(bytes as CFData, options as CFDictionary),
@@ -30,16 +46,22 @@ public struct PreviewImage: Sendable {
         options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToSDR
         let image: CGImage?
         if orientation == 1, pixels <= budget {
+            options[kCGImageSourceShouldCache] = true
             image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
         } else {
             let scale = min(1, sqrt(Double(budget) / Double(pixels)))
             let longSide = Int(Double(max(width, height)) * scale)
             // ImageIO may round the shorter edge up, pushing the texture over budget.
             let shortSide = Int(ceil(Double(min(width, height)) * scale))
-            options[kCGImageSourceCreateThumbnailFromImageAlways] = true
-            options[kCGImageSourceCreateThumbnailWithTransform] = true
-            options[kCGImageSourceThumbnailMaxPixelSize] = min(longSide, budget / shortSide)
-            image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            let limit = min(longSide, budget / shortSide)
+            if orientation == 1, pixels <= budget * 3 / 2, let scaled = try scaler?.scale(source, original: original, limit: limit) {
+                image = scaled
+            } else {
+                options[kCGImageSourceCreateThumbnailFromImageAlways] = true
+                options[kCGImageSourceCreateThumbnailWithTransform] = true
+                options[kCGImageSourceThumbnailMaxPixelSize] = limit
+                image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+            }
         }
         try Task.checkCancellation()
         guard let image, image.width > 0, image.height > 0, image.width <= budget / image.height
