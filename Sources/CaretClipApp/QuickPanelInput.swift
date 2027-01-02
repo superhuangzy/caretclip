@@ -152,6 +152,8 @@ extension SystemKeyboardLayoutKeyCodeResolver {
             if let index = digits.firstIndex(of: key) { return .slot(index + 1, plainText: flags.contains(.shift)) }
             guard !flags.contains(.shift) else { return nil }
             if key == kVK_Return || key == kVK_ANSI_KeypadEnter { return .commandEnter }
+            if key == kVK_UpArrow { return .first }
+            if key == kVK_DownArrow { return .last }
             if code == keyCode(for: "c") { return .copy(hasSelection: false) }
             if code == keyCode(for: ",") { return .settings }
         case .option:
@@ -164,6 +166,8 @@ extension SystemKeyboardLayoutKeyCodeResolver {
             if code == keyCode(for: "p", command: false) { return .controlP }
         case []:
             if key == kVK_Space { return .spaceDown }
+            if key == kVK_Home { return .first }
+            if key == kVK_End { return .last }
             if key == kVK_PageUp { return .pageUp }
             if key == kVK_PageDown { return .pageDown }
         default: break

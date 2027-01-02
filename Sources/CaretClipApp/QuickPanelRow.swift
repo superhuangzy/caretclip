@@ -43,8 +43,9 @@ struct QuickPanelRow: View {
                 .contentShape(Rectangle())
             }
             if showActions {
-                action(.togglePin, name: hit.isPinned ? "panel.unpin" : "panel.pin", symbol: hit.isPinned ? "pin.slash.fill" : "pin")
-                action(.delete, name: "action.delete", symbol: "trash")
+                action(.togglePin, name: hit.isPinned ? "panel.unpin" : "panel.pin", shortcut: "⌥P",
+                       symbol: hit.isPinned ? "pin.slash.fill" : "pin")
+                action(.delete, name: "action.delete", shortcut: "⌥⌫", symbol: "trash")
             }
         }
         .lineLimit(1)
@@ -81,12 +82,12 @@ struct QuickPanelRow: View {
         return clip.previewTitle.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
-    private func action(_ key: QuickPanelKey, name: String, symbol: String) -> some View {
+    private func action(_ key: QuickPanelKey, name: String, shortcut: String, symbol: String) -> some View {
         Button { controller.rowAction(key, id: hit.id) } label: {
             Image(systemName: symbol).font(.system(size: 11)).frame(width: 18, height: 24).contentShape(Rectangle())
         }
         .accessibilityLabel(L10n.string(name))
-        .help(L10n.string(name))
+        .help("\(L10n.string(name)) (\(shortcut))")
     }
 
     @ViewBuilder
