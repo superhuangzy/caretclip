@@ -469,7 +469,7 @@ extension QuickPanelTests {
 }
 
 extension QuickPanelTests {
-    @Test(arguments: [6, 8])
+    @Test(arguments: [5, 6, 7, 8])
     func rotatedJPEGPreviewKeepsFullResolutionAndOriginalBytes(orientation: Int) async throws {
         let bytes = try encodedImage("public.jpeg", width: 640, height: 320, orientation: orientation)
         let board = FakePasteboard()
@@ -484,8 +484,14 @@ extension QuickPanelTests {
         panel.handle(.spaceUp)
         let loaded = try await panel.loadPreview(in: store)
         #expect(loaded?.payload.components.first?.data == bytes)
+        #expect(panel.preview.decodedImage?.originalPixelSize == CGSize(width: 320, height: 640))
         #expect(panel.preview.fullImage?.width == 320)
         #expect(panel.preview.fullImage?.height == 640)
+        let bytesForRow = try #require(try await store.thumbnail(for: captured.clip.id))
+        let source = try #require(CGImageSourceCreateWithData(bytesForRow as CFData, nil))
+        let thumbnail = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(thumbnail.width == 160)
+        #expect(thumbnail.height == 320)
     }
 
     @Test func imagePreviewLoadsFullCASPayloadOnlyOnDemandAndReleasesOnBothExits() async throws {

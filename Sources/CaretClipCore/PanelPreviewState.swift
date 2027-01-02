@@ -1,29 +1,28 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 import Observation
 
 public extension QuickPanelState {
     func loadPreview(in store: ClipStore) async throws -> CapturedClip? {
-        guard preview.mode != .hidden, let id = selectedID else { return nil }
-        guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
+        guard isVisible, preview.mode != .hidden, let id = selectedID else { return nil }
         try Task.checkCancellation()
-        if case let .image(bytes, _) = clip.payload {
-            let image = try await Self.previewImage(bytes)
+        let request = UUID()
+        preview.loadID = request
+        do {
+            guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
             try Task.checkCancellation()
-            cacheFullImage(image, for: id)
+            guard preview.loadID == request else { return nil }
+            if case let .image(bytes, _) = clip.payload {
+                let image = try await PreviewImage.decode(bytes)
+                try Task.checkCancellation()
+                guard preview.loadID == request else { return nil }
+                preview.decodedImage = image
+            }
+            return clip
+        } catch {
+            guard preview.loadID == request else { return nil }
+            throw error
         }
-        return preview.mode != .hidden && selectedID == id ? clip : nil
-    }
-
-    private nonisolated static func previewImage(_ bytes: Data) async throws -> CGImage {
-        // Omitting the thumbnail size uses the full resolution with the same EXIF transform as the list.
-        let options = [kCGImageSourceShouldCache: false,
-                       kCGImageSourceCreateThumbnailFromImageAlways: true,
-                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, options),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw CocoaError(.fileReadCorruptFile) }
-        return image
     }
 }
 
@@ -32,7 +31,9 @@ public final class PanelPreviewState {
     public enum Mode: Sendable { case hidden, locked, peeking, hover }
     public private(set) var mode = Mode.hidden
     public internal(set) var isInteracting = false
-    public internal(set) var fullImage: CGImage?
+    public internal(set) var decodedImage: PreviewImage?
+    public var fullImage: CGImage? { decodedImage?.cgImage }
+    @ObservationIgnored fileprivate var loadID: UUID?
     private let clock: any Clock
     private let scheduler: any Scheduler
     private var heldSince: Date?
@@ -49,7 +50,8 @@ public final class PanelPreviewState {
 
     func selectionChanged() {
         isInteracting = false
-        fullImage = nil
+        loadID = nil
+        decodedImage = nil
         cancelHover()
         suppressed = false
     }
@@ -130,7 +132,8 @@ public final class PanelPreviewState {
 
     public func dismiss() {
         isInteracting = false
-        fullImage = nil
+        loadID = nil
+        decodedImage = nil
         cancel()
         lastMotion = nil
         suppressed = true

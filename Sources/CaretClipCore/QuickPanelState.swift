@@ -330,7 +330,7 @@ public final class QuickPanelState {
 
     public func cacheFullImage(_ image: CGImage, for id: UUID) {
         guard isVisible, preview.mode != .hidden, selectedID == id else { return }
-        preview.fullImage = image
+        preview.decodedImage = PreviewImage(cgImage: image, originalPixelSize: CGSize(width: image.width, height: image.height))
     }
 
     public func refresh(in store: ClipStore, live: Bool = false) async throws {
