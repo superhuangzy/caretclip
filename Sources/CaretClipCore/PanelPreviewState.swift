@@ -30,6 +30,7 @@ public extension QuickPanelState {
 public final class PanelPreviewState {
     public enum Mode: Sendable { case hidden, locked, peeking, hover }
     public private(set) var mode = Mode.hidden
+    package private(set) var documentRevision = 0
     public internal(set) var isInteracting = false
     public internal(set) var decodedImage: PreviewImage?
     public var fullImage: CGImage? { decodedImage?.cgImage }
@@ -48,10 +49,15 @@ public final class PanelPreviewState {
         self.scheduler = scheduler
     }
 
-    func selectionChanged() {
+    private func releaseDocument() {
+        documentRevision &+= 1
         isInteracting = false
         loadID = nil
         decodedImage = nil
+    }
+
+    func selectionChanged() {
+        releaseDocument()
         cancelHover()
         suppressed = false
     }
@@ -131,9 +137,7 @@ public final class PanelPreviewState {
     }
 
     public func dismiss() {
-        isInteracting = false
-        loadID = nil
-        decodedImage = nil
+        releaseDocument()
         cancel()
         lastMotion = nil
         suppressed = true

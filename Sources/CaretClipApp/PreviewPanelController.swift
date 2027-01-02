@@ -8,7 +8,8 @@ final class PreviewPanelController {
     private let store: ClipStore
     private let files: any FileExistenceProbing
     private let scheduler: any CaretClipCore.Scheduler
-    private var selectedID: UUID?
+    private var documentRevision: Int?
+    var isCurrent: Bool { documentRevision == state.preview.documentRevision }
     private var load: Task<Void, Never>?
     private var cancelProbe: Cancellation?
     private(set) var missing: IndexSet = []
@@ -28,34 +29,37 @@ final class PreviewPanelController {
 
     func show(_ id: UUID, frame: CGRect) {
         if window.frame != frame { window.setFrame(frame, display: true) }
-        guard id != selectedID else { return }
+        guard !isCurrent else { return }
         clear()
-        selectedID = id
+        let revision = state.preview.documentRevision
+        documentRevision = revision
         window.host(ProgressView().controlSize(.small))
         if !window.isVisible { window.orderFrontRegardless() }
         load = Task { [weak self, state, store] in
             do {
-                guard let clip = try await state.loadPreview(in: store), !Task.isCancelled, let self, selectedID == id else { return }
-                if case let .fileList(snapshots) = clip.payload { observe(snapshots, id: id) }
+                guard state.preview.documentRevision == revision, state.selectedID == id,
+                      let clip = try await state.loadPreview(in: store), !Task.isCancelled,
+                      let self, isCurrent, documentRevision == revision else { return }
+                if case let .fileList(snapshots) = clip.payload { observe(snapshots, revision: revision) }
                 window.host(PreviewView(clip: clip, preview: state.preview, controller: self))
             } catch {
-                guard !Task.isCancelled, let self, selectedID == id else { return }
+                guard !Task.isCancelled, let self, isCurrent, documentRevision == revision else { return }
                 DiagnosticCategory.panel.log.error("Preview unavailable")
                 window.host(Text(L10n.string("panel.unavailable")).foregroundStyle(.secondary))
             }
         }
     }
 
-    private func observe(_ snapshots: [FileSnapshot], id: UUID) {
+    private func observe(_ snapshots: [FileSnapshot], revision: Int) {
         cancelProbe = scheduler.schedule(after: 0, repeating: 1, tolerance: 0.1) { [weak self, files] in
             let indices = await files.missingFileIndices(in: snapshots)
-            guard let self, selectedID == id, indices != missing else { return }
+            guard let self, isCurrent, documentRevision == revision, indices != missing else { return }
             missing = indices
         }
     }
 
     func hide() {
-        guard selectedID != nil else { return }
+        guard documentRevision != nil else { return }
         window.orderOut(nil)
         clear()
     }
@@ -65,7 +69,7 @@ final class PreviewPanelController {
         load = nil
         cancelProbe?()
         cancelProbe = nil
-        selectedID = nil
+        documentRevision = nil
         missing = []
         scrollView = nil
         onShortcut = nil

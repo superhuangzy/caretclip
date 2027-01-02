@@ -22,7 +22,7 @@ final class QuickPanelController {
         self.app = app
         input = QuickPanelInput(panel: app.panel, keyboard: app.keyboard)
         preview = PreviewPanelController(app: app)
-        window.host(QuickPanelView(controller: self))
+        window.contentView = nil
         window.onResign = { [weak self] in self?.checkFocus() }
         preview.window.onResign = window.onResign
         input.onEffect = { [weak self] in self?.dispatch($0) }
@@ -62,6 +62,7 @@ final class QuickPanelController {
             firstPage = Dictionary(uniqueKeysWithValues: clips.map { ($0.id, $0) })
         }
         placement = resolved
+        if window.contentView == nil { window.host(QuickPanelView(controller: self)) }
         window.setFrame(resolved.frame, display: true)
         window.contentView?.layoutSubtreeIfNeeded()
         window.orderFrontRegardless()
@@ -94,6 +95,7 @@ final class QuickPanelController {
             _ = state.counts
             _ = state.pendingDeletion
             _ = state.preview.mode
+            _ = state.preview.documentRevision
             _ = state.selectedID
             return state.panelSize(capture: app.capture.state, access: app.access)
         } onChange: { [weak self, generation] in
@@ -168,8 +170,8 @@ final class QuickPanelController {
             let internalWindow = target === window || target === preview.window
             if event.type == .keyDown || event.type == .keyUp {
                 guard internalWindow else { return event }
-                let document = state.preview.mode != .hidden && preview.window.isVisible ? preview.textView : nil
-                return input.handle(event, preview: document, onShortcut: preview.onShortcut) ? nil : event
+                let current = preview.isCurrent && preview.window.isVisible ? preview : nil
+                return input.handle(event, preview: current?.textView, onShortcut: current?.onShortcut) ? nil : event
             }
             if !internalWindow, !input.composition.characterPickerVisible { dismiss() }
             return event
@@ -199,7 +201,8 @@ final class QuickPanelController {
         case .openSettings:
             dismiss()
             app.showSettings?()
-        case let .scrollPreview(up, page): preview.scrollView?.scrollPreview(up: up, page: page)
+        case let .scrollPreview(up, page):
+            if preview.isCurrent { preview.scrollView?.scrollPreview(up: up, page: page) }
         case .paste, .setPinned, .delete:
             guard action == nil else { return }
             action = Task { [revision = state.queryRevision] in

@@ -494,6 +494,24 @@ extension QuickPanelTests {
         #expect(thumbnail.height == 320)
     }
 
+    @Test func imagePreviewSurvivesSameClipSearchButInvalidatesAReopenedDocument() async throws {
+        let clip = try await store.save(fixture.image(width: 32, height: 24))
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.togglePreview)
+        _ = try await panel.loadPreview(in: store)
+        let image = try #require(panel.preview.fullImage)
+        let revision = panel.preview.documentRevision
+        panel.query = "png"
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == clip.id)
+        #expect(panel.preview.fullImage === image && panel.preview.documentRevision == revision)
+        panel.handle(.togglePreview)
+        panel.handle(.togglePreview)
+        #expect(panel.selectedID == clip.id && panel.preview.mode == .locked)
+        #expect(panel.preview.fullImage == nil && panel.preview.documentRevision != revision)
+    }
+
     @Test func imagePreviewLoadsFullCASPayloadOnlyOnDemandAndReleasesOnBothExits() async throws {
         let clip = try await store.save(fixture.image(width: 720, height: 450))
         panel.open()
