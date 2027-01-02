@@ -211,6 +211,26 @@ struct ImagePreviewViewTests {
         }
     }
 
+    @Test func sourceMenuCancelsBothPendingAndActiveSpacePeeksButKeepsLockedPreviews() async throws {
+        try await AppServicesTests().withApp { app in
+            try await app.store.save(image())
+            let panel = app.panel
+            let input = QuickPanelInput(panel: panel, keyboard: app.keyboard)
+            panel.open()
+            try await panel.refresh(in: app.store)
+            for wait in [false, true] {
+                panel.handle(.spaceDown)
+                if wait { try await waitForPreview(panel, mode: .peeking) }
+                _ = input.sourceMenu([])
+                #expect(panel.preview.mode == .hidden)
+                #expect(panel.handle(.spaceUp) == .passThrough)
+            }
+            panel.handle(.togglePreview)
+            _ = input.sourceMenu([])
+            #expect(panel.preview.mode == .locked)
+        }
+    }
+
     @Test func commandScrollIgnoresMomentumAndKeepsTheSpacePeekTemporary() async throws {
         try await AppServicesTests().withApp { app in
             let clip = try await app.store.save(image())

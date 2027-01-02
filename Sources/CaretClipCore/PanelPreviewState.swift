@@ -129,7 +129,7 @@ public final class PanelPreviewState {
         return .handled
     }
 
-    func cancelSpace() {
+    package func cancelSpace() {
         guard heldSince != nil else { return }
         cancel()
         heldSince = nil

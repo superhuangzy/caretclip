@@ -35,6 +35,8 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
     }
 
     func sourceMenu(_ groups: [SourceGroup]) -> NSMenu {
+        // NSMenu tracking can consume the Space key-up.
+        panel.preview.cancelSpace()
         let menu = NSMenu(title: L10n.string("panel.filterBySource"))
         func add(_ title: String, _ source: ClipSource?, selected: Bool = false) {
             let item = menu.addItem(withTitle: title, action: #selector(selectSource), keyEquivalent: "")
