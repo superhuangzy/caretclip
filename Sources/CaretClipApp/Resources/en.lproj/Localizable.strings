@@ -89,6 +89,9 @@
 "panel.deletePinned" = "Delete this pinned clip?";
 "panel.unavailable" = "Unavailable";
 "panel.imageUnavailable" = "Image unavailable";
+"panel.imageTall" = "Tall";
+"panel.imageWide" = "Wide";
+"panel.imageTransparent" = "Transparent";
 "panel.unknownSource" = "Unknown Source";
 "panel.matchPinyin" = "Pinyin";
 "panel.matchInitials" = "Initials";

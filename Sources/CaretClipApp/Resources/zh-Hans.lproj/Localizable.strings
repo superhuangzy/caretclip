@@ -89,6 +89,9 @@
 "panel.deletePinned" = "删除这条置顶记录？";
 "panel.unavailable" = "已失效";
 "panel.imageUnavailable" = "图片不可用";
+"panel.imageTall" = "长图";
+"panel.imageWide" = "超宽";
+"panel.imageTransparent" = "透明";
 "panel.unknownSource" = "未知来源";
 "panel.matchPinyin" = "拼音";
 "panel.matchInitials" = "首字母";

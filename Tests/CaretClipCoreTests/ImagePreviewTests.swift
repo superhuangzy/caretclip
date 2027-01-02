@@ -3,6 +3,44 @@ import Foundation
 import ImageIO
 import Testing
 
+@Test(arguments: [(499, false), (500, true), (2500, true), (2501, false)])
+func thumbnailCropUsesOriginalDimensionsBeforeRoundingTo320Pixels(width: Int, fills: Bool) {
+    let metadata = ImageMetadata(uti: "public.png", width: width, height: 1000, byteSize: 1000)
+    for filter in [ClipFilter.all, .pinned, .images] {
+        let layout = ThumbnailLayout(filter: filter, metadata: metadata, thumbnail: nil)
+        let expected = filter == .images ? CGSize(width: 112, height: 48) : CGSize(width: 72, height: 38)
+        #expect(layout.size == expected)
+        #expect(layout.fillsSlot == fills)
+    }
+}
+
+@Test(arguments: [(9, 16, true, false), (4, 3, false, false), (3, 1, false, true)])
+func imageRowShapeLabelsAreIndependentOfCropping(width: Int, height: Int, tall: Bool, wide: Bool) {
+    let metadata = ImageMetadata(uti: "public.jpeg", width: width, height: height, byteSize: 1000)
+    let layout = ThumbnailLayout(filter: .images, metadata: metadata, thumbnail: nil)
+    #expect(layout.isTall == tall)
+    #expect(layout.isWide == wide)
+}
+
+extension ClipStoreTests {
+    @Test(arguments: [(1, false), (1, true), (6, false)])
+    func rowUsesTheCachedThumbnailForOrientationAndAlpha(orientation: Int, transparent: Bool) async throws {
+        let store = try open()
+        let type = transparent ? "public.png" : "public.jpeg"
+        let bytes = try encodedImage(type, width: 1200, height: 500, orientation: orientation,
+                                     alpha: transparent ? .premultipliedLast : .noneSkipLast)
+        let metadata = ImageMetadata(uti: type, width: 1200, height: 500, byteSize: Int64(bytes.count))
+        let clip = try await store.save(capture(.image(data: bytes, metadata: metadata)))
+        let data = try #require(try await store.thumbnail(for: clip.id))
+        let thumbnail = try await PreviewImage.decode(data)
+        let layout = ThumbnailLayout(filter: .all, metadata: clip.imageMetadata, thumbnail: thumbnail)
+        #expect(max(thumbnail.cgImage.width, thumbnail.cgImage.height) == 320)
+        #expect(thumbnail.hasAlpha == transparent)
+        #expect(layout.aspect == (orientation == 1 ? 2.4 : 500.0 / 1200))
+        #expect(layout.fillsSlot == (orientation == 1))
+    }
+}
+
 @Test func corruptOrOversizedSourcesAreUnavailable() async throws {
     let oversized = try encodedImage("public.png", width: 16385, height: 1)
     for bytes in [Data("corrupt".utf8), oversized] {

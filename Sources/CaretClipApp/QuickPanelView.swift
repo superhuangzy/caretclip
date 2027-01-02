@@ -10,7 +10,7 @@ struct QuickPanelView: View {
     unowned let controller: QuickPanelController
     private var app: AppContainer { controller.app }
     private var panel: QuickPanelState { app.panel }
-    @State private var source = ""
+    @State private var source: ClipSource?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -143,7 +143,10 @@ struct QuickPanelView: View {
             Text("␣ " + L10n.string("panel.preview"))
             Text("⌥P " + L10n.string("panel.pin"))
             Spacer(minLength: 0)
-            Text(source).truncationMode(.middle).foregroundStyle(.tertiary).layoutPriority(-1)
+            if let source {
+                PanelMatchText(source: source, query: panel.searchQuery)
+                    .truncationMode(.middle).foregroundStyle(.tertiary).layoutPriority(-1)
+            }
         }
         .font(.system(size: 10))
         .lineLimit(1)
@@ -152,14 +155,14 @@ struct QuickPanelView: View {
         .frame(height: 26)
         .overlay(alignment: .top) { Divider().opacity(0.55) }
         .task(id: panel.selectedID) {
-            source = ""
+            source = nil
             guard let id = panel.selectedID else { return }
             if let clip = controller.firstPage[id] {
-                source = clip.source.panelName
+                source = clip.source
             } else if let hit = panel.hits.first(where: { $0.id == id }),
                       let clip = try? await app.store.clips(for: [hit]).first, !Task.isCancelled
             {
-                source = clip.source.panelName
+                source = clip.source
             }
         }
     }
