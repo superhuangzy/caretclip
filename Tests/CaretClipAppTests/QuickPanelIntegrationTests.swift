@@ -144,6 +144,130 @@ struct QuickPanelIntegrationTests {
         }
     }
 
+    @Test func sourceMenuCountsFirstAttributionAndReplacesAllTypedSources() async throws {
+        _ = NSApplication.shared
+        try await AppServicesTests().withApp { app in
+            let panel = app.panel
+            let input = QuickPanelInput(panel: panel, keyboard: app.keyboard)
+            let browser = ClipSource.application(bundleID: "org.browser", displayName: "Browser")
+            let host = ClipSource.application(bundleID: "org.editor", displayName: "Editor")
+            for (text, source) in [("token", browser), ("token", host), ("another", browser), ("other", .unknown)] {
+                try await app.store.save(CapturedClip(payload: .plainText(text), source: source, copiedAt: app.clock.now))
+            }
+            panel.open(host: host)
+            panel.query = "app:editor token app:unknown"
+            let menu = try await input.sourceMenu(app.store.sourceGroups())
+            let items = menu.items.filter { !$0.isSeparatorItem }
+            #expect(items.map(\.title) == [L10n.string("panel.currentApp", "Editor"), L10n.string("panel.allSources"),
+                                           "Browser  (2)", "\(L10n.string("panel.unknownSource"))  (1)"])
+            try menu.performActionForItem(at: #require(menu.items.firstIndex { $0.title.contains("Browser") }))
+            try await panel.refresh(in: app.store)
+            #expect(panel.query == "token" && panel.source == browser && panel.hits.count == 1)
+            input.chooseSource(browser, toggle: true)
+            #expect(panel.source == nil && panel.query == "token")
+            panel.query = "app:browser token app:"
+            menu.performActionForItem(at: 1)
+            #expect(panel.query == "token" && panel.source == nil)
+            panel.close()
+            panel.open(host: .unknown)
+            let empty = input.sourceMenu([])
+            #expect(empty.items.map(\.title) == [L10n.string("panel.allSources")])
+        }
+    }
+
+    @Test func sourceShortcutPreservesCommittedFreeTextAndTheNativeSelection() throws {
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        let host = ClipSource.application(bundleID: "org.example", displayName: "Editor")
+        panel.open(host: host)
+        panel.setSource(.unknown)
+        let input = QuickPanelInput(panel: panel, keyboard: SystemKeyboardLayoutKeyCodeResolver())
+        let window = PanelWindow()
+        let field = input.makeField()
+        window.contentView = field
+        input.focus()
+        let editor = try #require(input.editor)
+        let insertion = NSRange(location: NSNotFound, length: 0)
+        editor.insertText("🍎 app:", replacementRange: insertion)
+        #expect(panel.query == "🍎 app:" && panel.source == .unknown)
+        editor.setMarkedText("访达", selectedRange: NSRange(location: 2, length: 0), replacementRange: insertion)
+        #expect(!input.send(.currentApp))
+        input.chooseSource(host)
+        #expect(panel.query == "🍎 app:" && panel.source == .unknown)
+        editor.insertText("访达  账单 app:\"Visual Studio Code\" end", replacementRange: insertion)
+        let original = "🍎 app:访达  账单 app:\"Visual Studio Code\" end"
+        #expect(panel.query == original && panel.source == nil)
+        editor.setSelectedRange((original as NSString).range(of: "账单"))
+        #expect(input.send(.currentApp))
+        #expect(panel.source == host && panel.query == "🍎 账单 end")
+        #expect(editor.string == "🍎 账单 end")
+        #expect(editor.selectedRange() == NSRange(location: 3, length: 2))
+        #expect(input.editor === editor)
+        #expect(input.send(.currentApp))
+        #expect(panel.source == nil && editor.selectedRange() == NSRange(location: 3, length: 2))
+    }
+
+    @Test func longSourceNamesLeaveRoomForTheSameSearchEditorInTheNarrowPanel() async throws {
+        try await AppServicesTests().withApp { app in
+            let controller = QuickPanelController(app: app)
+            let input = controller.input
+            let window = PanelWindow()
+            defer {
+                window.contentView = nil
+                controller.dismiss()
+            }
+            app.panel.open()
+            window.host(QuickPanelView(controller: controller))
+            let content = try #require(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            input.focus()
+            let editor = try #require(input.editor)
+            let field = try #require(editor.delegate as? NSTextField)
+            #expect(content.bounds.width == 340)
+            let width = field.bounds.width
+            #expect(field.placeholderString?.contains("app:") == true)
+            for name in ["A Very Long Application Name", "非常长的应用程序名称"] {
+                input.chooseSource(.application(bundleID: "org.example", displayName: String(repeating: name, count: 10)))
+                content.layoutSubtreeIfNeeded()
+                #expect(input.editor === editor)
+                #expect(field.placeholderString == L10n.string("panel.searchInSource"))
+                #expect(field.bounds.width >= 150)
+                #expect(abs(width - field.bounds.width - 110) < 1)
+            }
+        }
+    }
+
+    @Test func emptyPanelIdentifiesMissingSourcesCategoriesAndWordsAndKeepsTheNextEscapeHint() async throws {
+        try await AppServicesTests().withApp { app in
+            let name = String(repeating: "编辑器 Editor ", count: 30)
+            let host = ClipSource.application(bundleID: "org.example", displayName: name)
+            let panel = app.panel
+            panel.open(host: host)
+            panel.handle(.currentApp)
+            try await panel.refresh(in: app.store)
+            #expect(panel.emptyMessage.title == L10n.string("panel.emptySource", name))
+            #expect(panel.emptyMessage.hint == L10n.string("panel.clearSourceHint"))
+            let saved = try await app.store.save(CapturedClip(payload: .plainText("invoice"), source: host, copiedAt: app.clock.now))
+            panel.filter = .files
+            try await panel.refresh(in: app.store)
+            #expect(panel.emptyMessage.title == L10n.string("panel.emptyFilters"))
+            panel.query = "unmatched app:"
+            try await panel.refresh(in: app.store)
+            #expect(panel.emptyMessage.title == L10n.string("panel.noMatches", "unmatched"))
+            #expect(panel.emptyMessage.hint == L10n.string("panel.clearSearchHint"))
+            panel.handle(.escape)
+            panel.filter = .all
+            try await panel.refresh(in: app.store)
+            try await panel.performDelete(saved.id, confirmed: false, store: app.store)
+            try await panel.refresh(in: app.store)
+            #expect(panel.source == host && panel.hits.isEmpty)
+            #expect(panel.emptyMessage.title == L10n.string("panel.emptySource", name))
+            panel.query = "invoice app:unknown"
+            try await panel.refresh(in: app.store)
+            #expect(panel.emptyMessage.title == L10n.string("panel.emptySource", "unknown"))
+            #expect(panel.emptyMessage.hint == L10n.string("panel.clearSearchHint"))
+        }
+    }
+
     @Test func onlyAFreshBackspaceInAnEmptyUnmarkedEditorRemovesTheSource() throws {
         let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
         panel.open()

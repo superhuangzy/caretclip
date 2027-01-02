@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BehaviorSettings: View {
     @Bindable var app: AppContainer
+    @State private var sourceRecorder = SourceShortcutRecorder()
 
     var body: some View {
         Form {
@@ -17,6 +18,7 @@ struct BehaviorSettings: View {
                     Text(L10n.string("behavior.holdToCycleHint"))
                 }
             }
+            panelShortcuts
             Section {
                 Picker(L10n.string("behavior.placement"), selection: $app.preferences.placement) {
                     Text(L10n.string("behavior.caret")).tag(PlacementStrategy.caretFirst)
@@ -41,5 +43,37 @@ struct BehaviorSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var panelShortcuts: some View {
+        let binding = app.keyboard.sourceBinding(for: app.preferences.sourceShortcut)
+        let title = sourceRecorder.isRecording ? L10n.string("behavior.pressShortcut") :
+            binding?.displayName ?? L10n.string("behavior.recordShortcut")
+        return Section {
+            LabeledContent(L10n.string("behavior.currentApp")) {
+                Button(title) { sourceRecorder.start(in: app) }
+                    .disabled(sourceRecorder.isRecording)
+                    .accessibilityLabel(L10n.string("behavior.recordShortcut"))
+                    .accessibilityValue(title)
+                    .help(L10n.string("behavior.recordShortcut"))
+                Button { sourceRecorder.save(.disabled, in: app) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain)
+                    .disabled(app.preferences.sourceShortcut == .disabled)
+                    .accessibilityLabel(L10n.string("behavior.clearShortcut"))
+                    .help(L10n.string("behavior.clearShortcut"))
+                Button(L10n.string("behavior.resetDefault")) { sourceRecorder.save(.default, in: app) }
+            }
+        } header: {
+            Text(L10n.string("behavior.panelShortcuts"))
+        } footer: {
+            Text(L10n.string("behavior.panelShortcutsHint"))
+        }
+        .onDisappear { sourceRecorder.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in sourceRecorder.stop() }
+        .alert(L10n.string(sourceRecorder.error == .missingModifier ? "behavior.missingModifier" : "behavior.shortcutConflict"),
+               isPresented: Binding(get: { sourceRecorder.error != nil }, set: { if !$0 { sourceRecorder.error = nil } }))
+        {
+            Button(L10n.string("action.ok")) {}
+        }
     }
 }
