@@ -207,6 +207,20 @@ extension QuickPanelTests {
         #expect(panel.selectedID == nil && panel.preview.mode == .hidden)
     }
 
+    @Test func manualSelectionSurvivesClosingTheFilteredPreviewAndAnUnrelatedCopy() async throws {
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.down)
+        panel.handle(.togglePreview)
+        panel.setSource(.application(bundleID: "org.example", displayName: "编辑"))
+        try await panel.refresh(in: store)
+        panel.handle(.escape)
+        try await store.save(fixture.capture(.plainText("other"), source: .unknown))
+        try await panel.refresh(in: store)
+        #expect(panel.preview.mode == .hidden)
+        #expect(panel.handle(.enter) == .paste(ordinary[1], .original))
+    }
+
     @Test func refiningAQueryKeepsThePreviewLockedUntilTheFinalPageIsEmpty() async throws {
         let text = "ab" + String(repeating: "x", count: 600) + " abc"
         let clip = try await store.save(fixture.capture(.plainText(text)))

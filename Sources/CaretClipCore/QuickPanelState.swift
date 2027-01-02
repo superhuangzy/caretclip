@@ -408,8 +408,10 @@ public final class QuickPanelState {
         counts = [:]
         sourceIsEmpty = false
         deletionFallback = nil
-        if preview.mode == .hidden { selectedID = nil }
-        userSelected = false
+        if preview.mode == .hidden {
+            selectedID = nil
+            userSelected = false
+        }
         isKeyboardNavigating = true
     }
 }
