@@ -2,6 +2,11 @@ import CaretClipCore
 import SwiftUI
 
 struct QuickPanelView: View {
+    private struct ScrollTarget: Equatable {
+        let id: UUID?
+        let revision: Int
+    }
+
     unowned let controller: QuickPanelController
     private var app: AppContainer { controller.app }
     private var panel: QuickPanelState { app.panel }
@@ -120,8 +125,10 @@ struct QuickPanelView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .onChange(of: panel.navigationTarget) { _, id in
-                    if let id { proxy.scrollTo(id) }
+                .onChange(of: ScrollTarget(id: panel.navigationTarget, revision: panel.navigationRevision)) { _, target in
+                    guard let id = target.id else { return }
+                    let anchor: UnitPoint? = id == panel.hits.first?.id ? .top : id == panel.hits.last?.id ? .bottom : nil
+                    proxy.scrollTo(id, anchor: anchor)
                 }
             }
         }

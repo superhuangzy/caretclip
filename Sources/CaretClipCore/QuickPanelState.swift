@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 public enum QuickPanelKey: Sendable, Equatable {
-    case up, down, controlN, controlP, tab, backTab, escape, settings
+    case up, down, first, last, controlN, controlP, tab, backTab, escape, settings
     case enter, shiftEnter, commandEnter, togglePin, delete
     case spaceDown, spaceUp
     case optionUp, optionDown, pageUp, pageDown
@@ -37,15 +37,25 @@ public final class QuickPanelState {
         didSet {
             if oldValue != selectedID {
                 pendingDeletion = nil
+                if deletionFallback?.deleted != selectedID { deletionFallback = nil }
                 preview.selectionChanged()
             }
         }
     }
 
     public private(set) var isKeyboardNavigating = true
+    public private(set) var navigationRevision = 0
     public var navigationTarget: UUID? { userSelected && isKeyboardNavigating ? selectedID : nil }
     private var lastPointer: CGPoint?
     private var userSelected = false
+    private struct DeletionFallback {
+        let deleted: UUID
+        let index: Int
+        let next: UUID?
+        let previous: UUID?
+    }
+
+    private var deletionFallback: DeletionFallback?
     public private(set) var counts: [ClipFilter: Int] = [:]
     public private(set) var slots: [UUID] = []
     public var filter = ClipFilter.all {
@@ -109,11 +119,16 @@ public final class QuickPanelState {
         if let id = pendingDeletion {
             pendingDeletion = nil
             if key == .escape { return .handled }
-            if key == .enter { return .delete(id, confirmed: true) }
+            if key == .enter {
+                if selectedID == id { recordDeletionFallback(for: id) }
+                return .delete(id, confirmed: true)
+            }
         }
         switch key {
         case .up, .controlP: move(by: -1, pointer: pointer)
         case .down, .controlN: move(by: 1, pointer: pointer)
+        case .first: jump(toFirst: true, pointer: pointer)
+        case .last: jump(toFirst: false, pointer: pointer)
         case .tab, .backTab:
             let filters = ClipFilter.allCases
             let index = filters.prefix { $0 != filter }.count
@@ -168,29 +183,48 @@ public final class QuickPanelState {
         pendingDeletion = nil
         switch key {
         case .togglePin:
+            deletionFallback = nil
             userSelected = true
             selectedID = id
             return .setPinned(id, !hit.isPinned)
         case .delete:
-            guard hit.isPinned else { return .delete(id) }
+            guard hit.isPinned else {
+                if selectedID == id { recordDeletionFallback(for: id) }
+                return .delete(id)
+            }
             confirmDeletion(id)
             return .confirmDelete(id)
         default: return .passThrough
         }
     }
 
+    private func recordDeletionFallback(for id: UUID) {
+        guard let index = hits.firstIndex(where: { $0.id == id }) else { return }
+        userSelected = true
+        let next = index + 1 < hits.count ? hits[index + 1].id : nil
+        let previous = index > 0 ? hits[index - 1].id : nil
+        deletionFallback = DeletionFallback(deleted: id, index: index, next: next, previous: previous)
+    }
+
     private func confirmDeletion(_ id: UUID) {
         phase = .toggle
+        deletionFallback = nil
         selectedID = id
         userSelected = true
         pendingDeletion = id
     }
 
     public func performDelete(_ id: UUID, confirmed: Bool, store: ClipStore) async throws {
-        if confirmed {
-            try await store.delete(id)
-        } else if try await !store.deleteIfUnpinned(id), !Task.isCancelled, isVisible, selectedID == id {
-            confirmDeletion(id)
+        if deletionFallback == nil, selectedID == id { recordDeletionFallback(for: id) }
+        do {
+            if confirmed {
+                try await store.delete(id)
+            } else if try await !store.deleteIfUnpinned(id), !Task.isCancelled, isVisible, selectedID == id {
+                confirmDeletion(id)
+            }
+        } catch {
+            if deletionFallback?.deleted == id { deletionFallback = nil }
+            throw error
         }
     }
 
@@ -224,6 +258,17 @@ public final class QuickPanelState {
         guard let index = hits.firstIndex(where: { $0.id == selectedID }) else { return }
         userSelected = true
         selectedID = hits[(index + delta + hits.count) % hits.count].id
+        navigationRevision &+= 1
+    }
+
+    private func jump(toFirst: Bool, pointer: CGPoint?) {
+        preview.cancelHover()
+        isKeyboardNavigating = true
+        if let pointer { lastPointer = pointer }
+        guard let target = (toFirst ? hits.first : hits.last)?.id else { return }
+        userSelected = true
+        selectedID = target
+        navigationRevision &+= 1
     }
 
     public func hover(_ id: UUID, at point: CGPoint, previewFrame: CGRect? = nil) {
@@ -267,6 +312,17 @@ public final class QuickPanelState {
         let searching = isSearching
         slots = hits.lazy.filter { searching || !$0.isPinned }.prefix(9).map(\.id)
         if userSelected, selectionSurvives { return }
+        if !selectionSurvives, let fallback = deletionFallback, fallback.deleted == selectedID {
+            deletionFallback = nil
+            let adjacent = [fallback.next, fallback.previous]
+                .compactMap(\.self)
+                .first { id in hits.contains { $0.id == id } }
+            if let replacement = adjacent ?? (!hits.isEmpty ? hits[min(fallback.index, hits.count - 1)].id : nil) {
+                userSelected = true
+                selectedID = replacement
+                return
+            }
+        }
         selectedID = slots.first ?? hits.first?.id
     }
 
@@ -283,6 +339,7 @@ public final class QuickPanelState {
         hits = []
         slots = []
         counts = [:]
+        deletionFallback = nil
         selectedID = nil
         userSelected = false
         isKeyboardNavigating = true

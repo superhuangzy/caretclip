@@ -206,6 +206,40 @@ extension QuickPanelTests {
         panel.hover(pin, at: pointer)
         #expect(panel.selectedID == pin)
     }
+
+    @Test func jumpKeysMoveDirectlyToFirstAndLastClipAndRespectComposition() {
+        let pointer = CGPoint(x: -80, y: 60)
+        panel.open(pointer: pointer)
+        panel.apply(results, query: "", filter: .all)
+        #expect(panel.handle(.first, hasMarkedText: true) == .passThrough)
+        #expect(panel.handle(.last, characterPickerVisible: true) == .passThrough)
+        #expect(panel.selectedID == ordinary[0])
+
+        let initialRevision = panel.navigationRevision
+        #expect(panel.handle(.last, pointer: pointer) == .handled)
+        #expect(panel.selectedID == ordinary.last)
+        #expect(panel.navigationTarget == ordinary.last)
+        #expect(panel.navigationRevision == initialRevision + 1)
+
+        #expect(panel.handle(.first, pointer: pointer) == .handled)
+        #expect(panel.selectedID == pin)
+        #expect(panel.navigationTarget == pin)
+        #expect(panel.navigationRevision == initialRevision + 2)
+
+        // Repeating jump at an endpoint still advances the scroll revision for manual scroll recovery.
+        #expect(panel.handle(.first, pointer: pointer) == .handled)
+        #expect(panel.selectedID == pin)
+        #expect(panel.navigationRevision == initialRevision + 3)
+
+        panel.hover(ordinary[2], at: pointer)
+        #expect(panel.selectedID == pin)
+        panel.filter = .files
+        let emptyRevision = panel.navigationRevision
+        #expect(panel.handle(.first) == .handled)
+        #expect(panel.handle(.last) == .handled)
+        #expect(panel.selectedID == nil)
+        #expect(panel.navigationRevision == emptyRevision)
+    }
 }
 
 extension QuickPanelTests {
@@ -402,6 +436,78 @@ extension QuickPanelTests {
         panel.filter = .files
         #expect(panel.handle(.delete) == .handled)
         #expect(panel.handle(.togglePin) == .handled)
+    }
+
+    @Test func deletingClipsAdvancesToAdjacentNeighborIncludingLastAndPinnedItems() async throws {
+        panel.open()
+        try await panel.refresh(in: store)
+        panel.handle(.down)
+        panel.handle(.down)
+        #expect(panel.selectedID == ordinary[2])
+
+        // Consecutive middle deletions walk forward through adjacent neighbors instead of resetting to top.
+        for index in [2, 3] {
+            guard case let .delete(id, confirmed) = panel.handle(.delete) else {
+                Issue.record("Expected delete effect")
+                return
+            }
+            #expect(id == ordinary[index])
+            try await panel.performDelete(id, confirmed: confirmed, store: store)
+            try await panel.refresh(in: store)
+            #expect(panel.selectedID == ordinary[index + 1])
+            #expect(panel.navigationTarget == ordinary[index + 1])
+        }
+
+        // Deleting a middle item while a brand-new Clip arrives at the top still lands on the next neighbor.
+        guard case let .delete(midID, midConfirmed) = panel.handle(.delete) else {
+            Issue.record("Expected delete effect")
+            return
+        }
+        #expect(midID == ordinary[4])
+        try await store.save(fixture.capture(.plainText("concurrent arrival")))
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary[4])
+        try await panel.performDelete(midID, confirmed: midConfirmed, store: store)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary[5])
+
+        // Deleting the last item steps back to the new last item.
+        panel.handle(.last)
+        let lastID = try #require(ordinary.last)
+        #expect(panel.selectedID == lastID)
+        guard case let .delete(tailID, tailConfirmed) = panel.handle(.delete) else {
+            Issue.record("Expected delete effect")
+            return
+        }
+        try await panel.performDelete(tailID, confirmed: tailConfirmed, store: store)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == ordinary[ordinary.count - 2])
+
+        // Confirming deletion of a pinned item advances to the next item below it.
+        panel.handle(.first)
+        #expect(panel.selectedID == pin)
+        #expect(panel.handle(.delete) == .confirmDelete(pin))
+        guard case let .delete(pinID, pinConfirmed) = panel.handle(.enter) else {
+            Issue.record("Expected confirmed delete effect")
+            return
+        }
+        #expect(pinID == pin && pinConfirmed)
+        try await panel.performDelete(pinID, confirmed: pinConfirmed, store: store)
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == panel.hits.first?.id)
+
+        // Deleting the only remaining item clears selection cleanly.
+        try await store.clear(.all)
+        let sole = try await store.save(fixture.capture(.plainText("sole clip"))).id
+        try await panel.refresh(in: store)
+        #expect(panel.selectedID == sole)
+        guard case let .delete(soleID, soleConfirmed) = panel.handle(.delete) else {
+            Issue.record("Expected delete effect")
+            return
+        }
+        try await panel.performDelete(soleID, confirmed: soleConfirmed, store: store)
+        try await panel.refresh(in: store)
+        #expect(panel.hits.isEmpty && panel.selectedID == nil)
     }
 }
 

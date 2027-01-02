@@ -20,10 +20,11 @@ Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or Tab | Select a Clip or cycle through filters |
+| ⌘↑ / ⌘↓ or Home / End | Jump to the first or last Clip |
 | Space with an empty search | Tap to toggle preview, hold to peek |
 | Enter / ⇧Enter | Paste as copied or as plain text. For files, ⇧Enter inserts the original paths |
 | ⌘C | Copy the selected Clip, or selected text if highlighted |
-| ⌥P | Pin or unpin a Clip |
+| ⌥P / ⌥⌫ | Pin, unpin, or delete the selected Clip (pinned Clips ask for confirmation) |
 | Esc | Cancel composition, close preview, clear search, then dismiss the panel |
 
 ## Install

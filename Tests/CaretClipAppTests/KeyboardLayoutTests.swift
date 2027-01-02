@@ -58,6 +58,8 @@ import Testing
         HotKeyBinding(carbonKeyCode: 18, carbonModifiers: 0x0100),
         HotKeyBinding(carbonKeyCode: 18, carbonModifiers: 0x0300),
         HotKeyBinding(carbonKeyCode: 36, carbonModifiers: 0x0100),
+        HotKeyBinding(carbonKeyCode: 126, carbonModifiers: 0x0100),
+        HotKeyBinding(carbonKeyCode: 125, carbonModifiers: 0x0100),
         HotKeyBinding(carbonKeyCode: Int(pin), carbonModifiers: 0x0800),
     ]
     for action in AppShortcut.allCases {
@@ -86,6 +88,14 @@ import Testing
     #expect(keyboard.panelShortcut(code: pin, flags: .option) == .togglePin)
     #expect(keyboard.panelShortcut(code: pin, flags: .control) == .controlP)
     #expect(keyboard.panelShortcut(code: next, flags: .control) == .controlN)
+    #expect(keyboard.panelShortcut(code: 126, flags: .command) == .first)
+    #expect(keyboard.panelShortcut(code: 125, flags: .command) == .last)
+    #expect(keyboard.panelShortcut(code: 115, flags: []) == .first)
+    #expect(keyboard.panelShortcut(code: 119, flags: []) == .last)
+    #expect(keyboard.panelShortcut(code: 126, flags: [.command, .shift]) == nil)
+    #expect(keyboard.panelShortcut(code: 125, flags: [.command, .shift]) == nil)
+    #expect(keyboard.panelShortcut(code: 115, flags: .shift) == nil)
+    #expect(keyboard.panelShortcut(code: 119, flags: .shift) == nil)
     #expect(keyboard.panelShortcut(code: 25, flags: [.command, .shift]) == .slot(9, plainText: true))
     #expect(keyboard.panelShortcut(code: 36, flags: []) == nil)
     #expect(keyboard.panelShortcut(code: 53, flags: []) == nil)
