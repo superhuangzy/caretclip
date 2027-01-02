@@ -68,6 +68,11 @@ final class AppContainer {
     private(set) var isRestarting = false
     let panelEvents = PanelEventQueue()
 
+    static func loadPreferences(from defaults: UserDefaults) throws -> AppPreferences {
+        guard let data = defaults.data(forKey: "preferences") else { return AppPreferences() }
+        return try PropertyListDecoder().decode(AppPreferences.self, from: data)
+    }
+
     convenience init(loginItem: any LoginItemClient, startedAt: Date) throws {
         let defaults = UserDefaults(suiteName: AppIdentity.current.defaultsDomain) ?? .standard
         func save(_ value: some Encodable, key: String) {
@@ -75,8 +80,7 @@ final class AppContainer {
             catch { DiagnosticCategory.storage.log.error("Preference encoding failed") }
         }
         let decoder = PropertyListDecoder()
-        var preferences = try defaults.data(forKey: "preferences").map { try decoder.decode(AppPreferences.self, from: $0) } ?? AppPreferences()
-        AppShortcut.removePanelConflicts(in: &preferences)
+        let preferences = try Self.loadPreferences(from: defaults)
         let cache = defaults.data(forKey: "releaseCache").flatMap { try? decoder.decode(ReleaseCache.self, from: $0) }
         let updates = GitHubReleaseChecker(http: URLSessionHTTPClient(), scheduler: SystemScheduler(), clock: SystemClock(),
                                            cache: cache ?? ReleaseCache()) { save($0, key: "releaseCache") }

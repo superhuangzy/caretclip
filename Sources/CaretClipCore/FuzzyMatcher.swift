@@ -9,6 +9,37 @@ struct FuzzyMatcher {
     private var columns: [Column] = []
 
     mutating func score(_ pattern: [UInt8], in field: SearchField, alternate: SearchField? = nil) -> Int? {
+        align(pattern, in: field, alternate: alternate) { _ in }
+    }
+
+    mutating func positions(_ pattern: [UInt8], in field: SearchField, alternate: SearchField? = nil) -> [Int]? {
+        guard pattern.count <= field.count else { return nil }
+        var latest = Array(repeating: -1, count: pattern.count)
+        var best = latest
+        var path: [(position: Int, previous: Int)] = []
+        var end = -1
+        _ = align(pattern, in: field, alternate: alternate) { step in
+            let column = step.column
+            let previous = column == 0 ? -1 : (step.adjacent ? latest[column - 1] : best[column - 1])
+            latest[column] = path.count
+            if step.improved { best[column] = path.count }
+            if step.winner { end = path.count }
+            path.append((step.position - field.startIndex, previous))
+        }
+        guard end >= 0 else { return nil }
+        var result: [Int] = []
+        while end >= 0 {
+            result.append(path[end].position)
+            end = path[end].previous
+        }
+        return result.reversed()
+    }
+
+    private typealias Step = (position: Int, column: Int, adjacent: Bool, improved: Bool, winner: Bool)
+
+    /// Specialize out the trace entirely when ranking the arena.
+    @inline(__always)
+    private mutating func align(_ pattern: [UInt8], in field: SearchField, alternate: SearchField?, record: (Step) -> Void) -> Int? {
         guard pattern.count > 1, field.count >= pattern.count else { return nil }
         var length = 0
         var start = field.startIndex
@@ -35,10 +66,11 @@ struct FuzzyMatcher {
             let last = min(length - 1, index - start)
             for column in stride(from: last, through: 0, by: -1) where pattern[column] == byte || pattern[column] == other {
                 var score = 16 + 2 * boundary
+                var adjacent = false
                 if column > 0 {
                     let previous = columns[column - 1]
                     guard previous.position >= 0 else { continue }
-                    let adjacent = previous.position == index - 1
+                    adjacent = previous.position == index - 1
                     if byte & 0xC0 == 0x80 {
                         // Never assemble a Unicode scalar from nonadjacent bytes.
                         guard adjacent else { continue }
@@ -46,9 +78,15 @@ struct FuzzyMatcher {
                     } else {
                         // best = max(score + position), so a gap costs 3 then 1 per extra byte.
                         score = previous.best - index - 1 + boundary + 16
-                        if adjacent { score = max(score, previous.score + max(4, boundary) + 16) }
+                        if adjacent {
+                            let contiguous = previous.score + max(4, boundary) + 16
+                            adjacent = contiguous >= score
+                            score = max(score, contiguous)
+                        }
                     }
                 }
+                record((index, column, adjacent, score + index > columns[column].best,
+                        column == length - 1 && score > (best ?? Int.min)))
                 columns[column].position = index
                 columns[column].score = score
                 columns[column].best = max(columns[column].best, score + index)

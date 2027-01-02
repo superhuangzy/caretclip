@@ -160,6 +160,30 @@ public extension ClipStore {
         }
     }
 
+    private func readComponent(_ part: Row) throws -> Data {
+        guard let path: String = part["blob_rel_path"] else { return part["inline_data"] }
+        let data = try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
+        guard data.count == part["byte_size"], StoredComponent.digest(data) == part["sha256"] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return data
+    }
+
+    func loadPlainText(_ id: UUID) throws -> String? {
+        try Task.checkCancellation()
+        return try database.read { db in
+            let part = try Row.fetchOne(db, sql: """
+            SELECT inline_data, blob_rel_path, byte_size, sha256 FROM clip_payloads
+            WHERE clip_id = ? AND role = 'plainText'
+            """, arguments: [id])
+            guard let part else { return nil }
+            guard let text = try String(data: readComponent(part), encoding: .utf8) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return text
+        }
+    }
+
     func load(_ id: UUID) throws -> CapturedClip? {
         try database.read { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM clips WHERE id = ?", arguments: [id]) else { return nil }
@@ -167,15 +191,7 @@ public extension ClipStore {
             if clip.kind == .fileList { return CapturedClip(clip: clip, payload: .fileList(clip.fileSnapshots)) }
             var bytes: [String: Data] = [:]
             for part in try Row.fetchAll(db, sql: "SELECT * FROM clip_payloads WHERE clip_id = ?", arguments: [id]) {
-                if let path: String = part["blob_rel_path"] {
-                    let data = try Data(contentsOf: StoredComponent.url(path, in: dataDirectory))
-                    guard data.count == part["byte_size"], StoredComponent.digest(data) == part["sha256"] else {
-                        throw CocoaError(.fileReadCorruptFile)
-                    }
-                    bytes[part["role"]] = data
-                } else {
-                    bytes[part["role"]] = part["inline_data"]
-                }
+                bytes[part["role"]] = try readComponent(part)
             }
             if let metadata = clip.imageMetadata, let data = bytes["image"] {
                 return CapturedClip(clip: clip, payload: .image(data: data, metadata: metadata))
