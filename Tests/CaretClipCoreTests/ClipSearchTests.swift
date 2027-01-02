@@ -3,6 +3,109 @@ import Foundation
 import Testing
 
 extension ClipStoreTests {
+    @Test(arguments: [
+        ("账单 APP:\"Visual Studio Code\" zsyh", "账单 zsyh", "Visual Studio Code"),
+        ("app:notes error app:safari", "error", "safari"),
+        ("myapp:foo\tapp:\"Visual Studio", "myapp:foo", "Visual Studio"),
+        ("app:notes app:", "", nil),
+        ("error app:\"\"", "error", nil),
+        ("  两个   词 ", "  两个   词 ", nil),
+    ])
+    func sourceFragmentsPreserveInputAndUseOnlyTheLastValue(input: String, free: String, source: String?) {
+        let query = SearchQuery(input)
+        #expect(query.raw == input)
+        #expect(query.freeText == free)
+        #expect(query.sourceValue == source)
+        #expect(query.hasFreeTerms == !free.isEmpty)
+    }
+
+    @Test func selectedSourceUsesIdentityWhileTypedValuesMatchAllRetainedAliases() async throws {
+        let store = try open()
+        let finder = ClipSource.application(bundleID: "com.apple.finder", displayName: "Finder")
+        let localized = ClipSource.application(bundleID: "com.apple.finder", displayName: "访达")
+        let other = ClipSource.application(bundleID: "com.google.other", displayName: "Finder")
+        let code = ClipSource.application(bundleID: "com.microsoft.VSCode", displayName: "Visual Studio Code")
+        let first = try await store.save(capture(.plainText("one"), source: finder))
+        let second = try await store.save(capture(.plainText("two"), source: localized))
+        let third = try await store.save(capture(.plainText("three"), source: other))
+        let fourth = try await store.save(capture(.plainText("four"), source: .application(bundleID: "org.drive", displayName: "Google Drive")))
+        let fifth = try await store.save(capture(.plainText("five"), source: code))
+        let unknown = try await store.save(capture(.plainText("six"), source: .unknown))
+
+        for warm in [false, true] {
+            if warm { try await store.warmSearch() }
+            #expect(try await store.searchPrefix("", source: finder).hits.map(\.id) == [second.id, first.id])
+            #expect(try await store.searchPrefix("app:", source: other).hits.map(\.id) == [third.id])
+            #expect(try await store.searchPrefix("app:GOOGLE", source: finder).hits.map(\.id) == [fourth.id, third.id])
+            #expect(try await store.searchPrefix("app:finder").hits.map(\.id) == [third.id, second.id, first.id])
+            for value in ["访达", "fangda", "FD", "apple"] {
+                #expect(try await store.searchPrefix("app:\(value)").hits.map(\.id) == [second.id, first.id])
+            }
+            for value in ["vscode", "\"Visual Studio Code\"", "\"Visual Stu"] {
+                #expect(try await store.searchPrefix("app:\(value)").hits.map(\.id) == [fifth.id])
+            }
+            #expect(try await store.searchPrefix("", source: .unknown).hits.map(\.id) == [unknown.id])
+            for value in ["未知", "UNKNOWN"] {
+                #expect(try await store.searchPrefix("app:\(value)").hits.map(\.id) == [unknown.id])
+            }
+            #expect(try await store.searchPrefix("app:one").hits.isEmpty)
+            #expect(try await store.searchPrefix("访达").hits.map(\.id) == [second.id])
+        }
+    }
+
+    @Test func sourceFilterSuppressesMetadataAndRestrictsDeepMatchesAndPromotions() async throws {
+        let store = try open()
+        let firefox = ClipSource.application(bundleID: "org.mozilla.firefox", displayName: "Firefox")
+        let prefix = String(repeating: "x", count: 70000)
+        let hot = try await store.save(capture(.plainText("项目"), source: firefox))
+        let deep = try await store.save(capture(.plainText(prefix + " Firefox 项目"), source: firefox))
+        let promoted = try await store.save(capture(.plainText("f-i-r-e-f-o-x " + prefix + " Firefox"), source: firefox))
+        try await store.setPinned(true, for: promoted.id)
+        try await store.save(capture(.plainText(prefix + " Firefox 项目 elsewhere")))
+        try await store.save(capture(.plainText("f-i-r-e-f-o-x " + prefix + " Firefox elsewhere")))
+        try await store.warmSearch()
+
+        var short: [ClipSearchResults] = []
+        for try await frame in store.search("app:firefox 项目") { short.append(frame) }
+        #expect(short.count == 1)
+        #expect(short.first?.hits.map(\.id) == [hot.id])
+        var pages: [ClipSearchResults] = []
+        for try await page in store.search("app:firefox firefox") { pages.append(page) }
+        try #require(pages.count == 2)
+        #expect(pages[0].hits.map(\.id) == [promoted.id])
+        #expect(pages[0].hits.first?.channel == .fuzzy)
+        #expect(pages[1].hits.map(\.id) == [promoted.id, deep.id])
+        #expect(pages[1].hits.allSatisfy { $0.channel == .exact })
+        #expect(pages[1].counts == [.all: 2, .text: 2, .pinned: 1, .files: 0, .images: 0])
+        for try await page in store.search("app:firefox firefox 项目", incremental: false) {
+            #expect(page.hits.map(\.id) == [deep.id])
+        }
+    }
+
+    @Test func liveSourceSelectionRefreshesPastTheColdPageAndReusedSlots() async throws {
+        let store = try open()
+        let selected = ClipSource.application(bundleID: "org.browser", displayName: "Browser")
+        let other = ClipSource.application(bundleID: "org.other", displayName: "Browser")
+        let old = try await store.save(capture(.plainText("needle"), source: selected))
+        for index in 0 ..< 50 { try await store.save(capture(.plainText("needle \(index)"), source: other)) }
+        var frames: [ClipSearchResults] = []
+        for try await page in store.search("", source: selected) { frames.append(page) }
+        #expect(frames.first?.hits.isEmpty == true)
+        #expect(frames.last?.hits.map(\.id) == [old.id])
+        #expect(try await store.sourceGroups().map(\.count) == [50, 1])
+
+        var stream = store.search("needle", source: selected, live: true, incremental: false).makeAsyncIterator()
+        #expect(try await stream.next()?.hits.map(\.id) == [old.id])
+        try await store.delete(old.id)
+        #expect(try await stream.next()?.hits.isEmpty == true)
+        let prefix = String(repeating: "x", count: 600)
+        try await store.save(capture(.plainText(prefix + " needle"), source: .unknown))
+        #expect(try await stream.next()?.hits.isEmpty == true)
+        let restored = try await store.save(capture(.plainText(prefix + " needle again"), source: selected))
+        #expect(try await stream.next()?.hits.map(\.id) == [restored.id])
+        try await store.close()
+    }
+
     @Test func mixedHotAndDeepTermsFindShortSuffixesInEitherOrderWithoutDuplicates() async throws {
         let store = try open()
         let prefix = "招商银行 " + String(repeating: "x", count: 600)
@@ -224,14 +327,17 @@ extension ClipStoreTests {
     @Test func fourShardsMatchSerialOrderingCountsAndLimitsForSameCorpus() async throws {
         let store = try open()
         try await store.applyRetention(RetentionPolicy(countLimit: nil, byteLimit: nil))
+        let editor = ClipSource.application(bundleID: "org.example", displayName: "编辑")
         for number in 0 ..< 4003 {
             let text = number.isMultiple(of: 2) ? "招商银行 git checkout -b" : "GitCheckoutBranch 项目"
-            var clip = capture(.plainText("\(text) \(number)"))
+            var clip = capture(.plainText("\(text) \(number)"), source: number.isMultiple(of: 3) ? .unknown : editor)
             if number.isMultiple(of: 7) { clip.clip.pinnedAt = clock.now }
             try await store.save(clip)
         }
         try await store.warmSearch()
-        for (input, filter, limit) in [("", ClipFilter.all, 50), ("gcb", .all, 4003), ("银行 gcb", .pinned, 17), ("zsyh", .text, 100)] {
+        let cases = [("", ClipFilter.all, 50), ("gcb", .all, 4003), ("银行 gcb", .pinned, 17),
+                     ("zsyh", .text, 100), ("app:unknown gcb", .pinned, 17)]
+        for (input, filter, limit) in cases {
             let serial = try await store.searchPrefix(input, filter: filter, limit: limit, serial: true)
             let parallel = try await store.searchPrefix(input, filter: filter, limit: limit)
             #expect(parallel == serial)
@@ -240,6 +346,8 @@ extension ClipStoreTests {
             #expect(parallel.hits == Array(full.hits.prefix(limit)))
             #expect(parallel.counts == full.counts)
         }
+        let counts = try await store.searchPrefix("gcb", filter: .pinned, source: .unknown, limit: 0).counts
+        #expect(counts == [.all: 1335, .text: 1335, .pinned: 191, .images: 0, .files: 0])
     }
 
     @Test func denseResultsUseActivityThenRowIDForTiesEvenAfterReuse() async throws {
@@ -358,7 +466,7 @@ extension ClipStoreTests {
         try await store.setPinned(true, for: rich.id)
         let picture = try await store.save(image(width: 10, height: 10))
         let file = FileSnapshot(path: "/a", displayName: "a", isDirectory: false, utTypeIdentifier: "public.text")
-        let files = try await store.save(capture(.fileList([file])))
+        let files = try await store.save(capture(.fileList([file]), source: .unknown))
         clock.now.addTimeInterval(2)
         try await store.recordPaste(plain.id)
         try await store.recordPaste(picture.id)
@@ -366,6 +474,13 @@ extension ClipStoreTests {
         let all = try await store.searchPrefix(" \t ")
         #expect(all.hits.map(\.id) == [rich.id, plain.id, picture.id, files.id])
         #expect(all.counts == [.all: 4, .text: 2, .images: 1, .files: 1, .pinned: 2])
+        let selected = try await store.searchPrefix("app:编辑")
+        #expect(selected.hits.map(\.id) == [rich.id, plain.id, picture.id])
+        #expect(selected.hits.allSatisfy { $0.channel == nil })
+        #expect(selected.counts == [.all: 3, .text: 2, .images: 1, .files: 0, .pinned: 2])
+        let restricted = try await store.searchPrefix("app:编辑", filter: .pinned, limit: 1)
+        #expect(restricted.hits.map(\.id) == [rich.id])
+        #expect(restricted.counts == selected.counts)
         #expect(try await store.searchPrefix("", filter: .text).hits.map(\.id) == [rich.id, plain.id])
         #expect(try await store.searchPrefix("", filter: .images).hits.map(\.id) == [picture.id])
         #expect(try await store.searchPrefix("", filter: .files).hits.map(\.id) == [files.id])

@@ -40,12 +40,28 @@ extension UInt8 {
     var lowercaseASCII: UInt8 { (65 ... 90).contains(self) ? self + 32 : self }
 }
 
-struct SearchQuery: Sendable {
+public struct SearchQuery: Sendable {
+    public let raw: String
+    public let freeText: String
+    public let sourceValue: String?
+    public let selectedSource: ClipSource?
+    public var hasFreeTerms: Bool { !terms.isEmpty }
+
     let terms: [Term]
     let mask: UInt64
 
-    init(_ input: String) {
-        terms = input.split(whereSeparator: \.isWhitespace).map { Term(String($0)) }
+    public init(_ input: String, source: ClipSource? = nil) {
+        raw = input
+        var typed: Substring?
+        let stripped = input.contains(":") ? input.replacing(/(?:^|\s)(?i:app:)(?:"([^"]*)"?|(\S*))/) { match in
+            typed = match.1 ?? match.2
+            return " "
+        } : input
+        let words = stripped.split(whereSeparator: \.isWhitespace)
+        freeText = typed == nil ? input : words.joined(separator: " ")
+        sourceValue = typed.flatMap { $0.isEmpty ? nil : String($0) }
+        selectedSource = sourceValue == nil ? source : nil
+        terms = words.map { Term(String($0)) }
         mask = terms.reduce(0) { $0 | (Self.mask($1.text) & Self.mask($1.pinyin)) }
     }
 

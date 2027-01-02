@@ -26,6 +26,11 @@ public extension String {
 public enum ClipSource: Sendable, Equatable {
     case application(bundleID: String, displayName: String)
     case unknown
+
+    public var bundleID: String? {
+        if case let .application(id, _) = self { return id }
+        return nil
+    }
 }
 
 public enum ClipKind: String, Sendable, CaseIterable, Codable {
