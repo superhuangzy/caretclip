@@ -4,13 +4,20 @@ import Foundation
 public struct RowHighlightCache: Sendable {
     public struct Key: Hashable, Sendable {
         public let id: UUID
-        public let freeText: String
+        let terms: [SearchQuery.Term]
         public let channel: ClipMatch.Channel?
         public let sourceFiltered: Bool
 
+        public init(id: UUID, query: SearchQuery, channel: ClipMatch.Channel?) {
+            self.id = id
+            terms = query.highlightTerms
+            self.channel = channel
+            sourceFiltered = query.hasSourceFilter
+        }
+
         public init(id: UUID, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false) {
             self.id = id
-            self.freeText = freeText
+            terms = SearchQuery.highlightTerms(in: freeText)
             self.channel = channel
             self.sourceFiltered = sourceFiltered
         }
@@ -61,11 +68,17 @@ public struct RowHighlight: Sendable, Equatable {
     }
 
     public init(_ clip: Clip, freeText: String, channel: ClipMatch.Channel?, sourceFiltered: Bool = false, plainText: String? = nil) {
+        let key = RowHighlightCache.Key(id: clip.id, freeText: freeText, channel: channel, sourceFiltered: sourceFiltered)
+        self.init(clip, key: key, plainText: plainText)
+    }
+
+    public init(_ clip: Clip, key: RowHighlightCache.Key, plainText: String? = nil) {
         let interval = ClipInterval.highlightAndPreview.begin()
         defer { interval.end() }
         var title = Self.title(for: clip)
-        let terms = SearchQuery(freeText).highlightTerms
-        let source: [[NSRange]] = if case let .application(_, name) = clip.source, !sourceFiltered {
+        let terms = key.terms
+        let channel = key.channel
+        let source: [[NSRange]] = if case let .application(_, name) = clip.source, !key.sourceFiltered {
             Self.aligned(in: name.clipDisplayText, terms: terms)
         } else {
             Array(repeating: [], count: terms.count)
@@ -185,9 +198,9 @@ public struct RowHighlight: Sendable, Equatable {
         }
     }
 
-    public static func sourceRanges(in name: String, freeText: String, sourceFiltered: Bool = false) -> [NSRange] {
-        guard !sourceFiltered else { return [] }
-        return aligned(in: name, terms: SearchQuery(freeText).highlightTerms).flatMap(\.self).mergedRanges
+    public static func sourceRanges(in name: String, query: SearchQuery) -> [NSRange] {
+        guard !query.hasSourceFilter else { return [] }
+        return aligned(in: name, terms: query.highlightTerms).flatMap(\.self).mergedRanges
     }
 
     private static func aligned(in text: String, terms: [SearchQuery.Term], fallback: Bool = false) -> [[NSRange]] {

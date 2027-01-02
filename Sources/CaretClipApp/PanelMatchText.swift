@@ -1,10 +1,6 @@
 import CaretClipCore
 import SwiftUI
 
-extension SearchQuery {
-    var hasSourceFilter: Bool { selectedSource != nil || sourceValue != nil }
-}
-
 struct PanelMatchText: View {
     private let text: String
     private let ranges: [NSRange]
@@ -16,8 +12,7 @@ struct PanelMatchText: View {
 
     init(source: ClipSource, query: SearchQuery) {
         let name = source.panelName
-        let ranges = source != .unknown && query.hasFreeTerms && !query.hasSourceFilter
-            ? RowHighlight.sourceRanges(in: name, freeText: query.freeText) : []
+        let ranges = source == .unknown ? [] : RowHighlight.sourceRanges(in: name, query: query)
         self.init(name, ranges: ranges, selected: false)
     }
 

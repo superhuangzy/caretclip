@@ -41,11 +41,22 @@ extension UInt8 {
 }
 
 public struct SearchQuery: Sendable {
-    public let raw: String
+    public private(set) var raw: String
     public let freeText: String
-    public let sourceValue: String?
-    public let selectedSource: ClipSource?
+    public private(set) var sourceValue: String?
+    public private(set) var selectedSource: ClipSource?
     public var hasFreeTerms: Bool { !terms.isEmpty }
+    public var hasSourceFilter: Bool { selectedSource != nil || sourceValue != nil }
+
+    public func selects(_ source: ClipSource) -> Bool {
+        selectedSource.map { $0.bundleID == source.bundleID } ?? false
+    }
+
+    mutating func select(_ source: ClipSource?) {
+        raw = freeText
+        sourceValue = nil
+        selectedSource = source
+    }
 
     let terms: [Term]
     let mask: UInt64
@@ -100,7 +111,7 @@ public struct SearchQuery: Sendable {
         return literals.isEmpty ? nil : literals.joined(separator: " OR ")
     }
 
-    struct Term: Sendable {
+    package struct Term: Sendable, Hashable {
         let folded: String
         let indexable: Bool
         let text: [UInt8]

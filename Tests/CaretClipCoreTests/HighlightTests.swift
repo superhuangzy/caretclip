@@ -145,7 +145,7 @@ struct HighlightTests {
         ])
         #expect(!row.needsPlainText)
         #expect(row.sourceRanges == [NSRange(location: 0, length: 6)])
-        #expect(RowHighlight.sourceRanges(in: "Straße", freeText: query) == row.sourceRanges)
+        #expect(RowHighlight.sourceRanges(in: "Straße", query: SearchQuery(query)) == row.sourceRanges)
     }
 
     @Test func imageHighlightsUseTheFormattedTitleAndOnlyUnfilteredSourceName() {

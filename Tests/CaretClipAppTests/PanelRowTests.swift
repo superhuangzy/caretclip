@@ -5,6 +5,36 @@ import Testing
 
 @MainActor
 struct PanelRowTests {
+    @Test func literalAppWordAfterAQuotedSourceSurvivesHighlightingAndMenuSelection() async throws {
+        try await AppServicesTests().withApp { app in
+            let firefox = ClipSource.application(bundleID: "org.mozilla", displayName: "Firefox")
+            let safari = ClipSource.application(bundleID: "com.apple.Safari", displayName: "Safari")
+            let first = try await app.store.save(CapturedClip(payload: .plainText("app:notes"), source: firefox, copiedAt: .now))
+            let second = try await app.store.save(CapturedClip(payload: .plainText("two app:notes"), source: safari, copiedAt: .now))
+            let panel = app.panel
+            let controller = QuickPanelController(app: app)
+            defer { controller.dismiss() }
+            panel.open()
+            panel.query = #"app:"Firefox"app:notes"#
+            try await panel.refresh(in: app.store)
+            #expect(panel.selectedID == first.id)
+            let hit = try #require(panel.hits.first)
+            let key = try #require(controller.rowRequest(for: hit))
+            var result: RowHighlight?
+            await controller.highlight(first, for: key) { result = $0 }
+            #expect(result?.ranges == [NSRange(location: 0, length: 9)])
+            let preview = PreviewHighlights(first.previewTitle, freeText: panel.searchQuery.freeText)
+            #expect(preview.matches.first?.first == NSRange(location: 0, length: 9))
+            controller.input.chooseSource(safari)
+            try await panel.refresh(in: app.store)
+            #expect(panel.query == "app:notes" && panel.source == safari)
+            #expect(panel.selectedID == second.id)
+            controller.input.chooseSource(nil)
+            try await panel.refresh(in: app.store)
+            #expect(Set(panel.hits.map(\.id)) == [first.id, second.id])
+        }
+    }
+
     @Test func navigatingAndHoveringPreserveMixedAndImageRowFrames() async throws {
         try await AppServicesTests().withApp { app in
             let data = try Data(contentsOf: #require(Bundle.module.url(forResource: "status-active", withExtension: "png")))

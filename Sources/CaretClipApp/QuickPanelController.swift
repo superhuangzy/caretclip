@@ -158,13 +158,12 @@ final class QuickPanelController {
     func rowRequest(for hit: ClipMatch) -> RowHighlightCache.Key? {
         let query = state.searchQuery
         guard query.hasFreeTerms else { return nil }
-        return RowHighlightCache.Key(id: hit.id, freeText: query.freeText, channel: hit.channel, sourceFiltered: query.hasSourceFilter)
+        return RowHighlightCache.Key(id: hit.id, query: query, channel: hit.channel)
     }
 
     func highlight(_ clip: Clip, for key: RowHighlightCache.Key, update: (RowHighlight) -> Void) async {
-        let query = state.searchQuery
-        guard !Task.isCancelled, state.isVisible, clip.id == key.id,
-              query.freeText == key.freeText, query.hasSourceFilter == key.sourceFiltered else { return }
+        guard !Task.isCancelled, state.isVisible,
+              key == RowHighlightCache.Key(id: clip.id, query: state.searchQuery, channel: key.channel) else { return }
         if let cached = highlights[key] {
             update(cached)
             return
@@ -300,6 +299,6 @@ final class QuickPanelController {
 private extension RowHighlightCache.Key {
     /// File lists and deep excerpts can require scanning thousands of characters off the main actor.
     func highlight(_ clip: Clip, plainText: String? = nil) async -> RowHighlight {
-        RowHighlight(clip, freeText: freeText, channel: channel, sourceFiltered: sourceFiltered, plainText: plainText)
+        RowHighlight(clip, key: self, plainText: plainText)
     }
 }

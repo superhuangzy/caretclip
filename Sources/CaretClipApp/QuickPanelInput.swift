@@ -43,14 +43,13 @@ final class QuickPanelInput: NSObject, NSTextFieldDelegate {
             item.state = selected ? .on : .off
         }
         if let host = panel.host { add(L10n.string("panel.currentApp", host.panelName), host) }
-        add(L10n.string("panel.allSources"), nil, selected: panel.source == nil && panel.searchQuery.sourceValue == nil)
+        add(L10n.string("panel.allSources"), nil, selected: !panel.searchQuery.hasSourceFilter)
         if !groups.isEmpty { menu.addItem(.separator()) }
         let names = Dictionary(grouping: groups, by: \.source.panelName)
         for group in groups {
             var name = group.source.panelName
             if names[name]?.count != 1, let id = group.source.bundleID { name += " — \(id)" }
-            let selected = panel.source.map { $0.bundleID == group.source.bundleID } ?? false
-            add("\(name)  (\(group.count))", group.source, selected: selected)
+            add("\(name)  (\(group.count))", group.source, selected: panel.searchQuery.selects(group.source))
         }
         return menu
     }

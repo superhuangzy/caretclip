@@ -81,10 +81,15 @@ public extension ClipStore {
     nonisolated func search(_ input: String, filter: ClipFilter = .all, source: ClipSource? = nil, limit: Int = 100,
                             live: Bool = false, incremental: Bool = true) -> AsyncThrowingStream<ClipSearchResults, Error>
     {
+        search(SearchQuery(input, source: source), filter: filter, limit: limit, live: live, incremental: incremental)
+    }
+
+    internal nonisolated func search(_ query: SearchQuery, filter: ClipFilter, limit: Int,
+                                     live: Bool, incremental: Bool) -> AsyncThrowingStream<ClipSearchResults, Error>
+    {
         AsyncThrowingStream { continuation in
             let producer = Task {
                 do {
-                    let query = SearchQuery(input, source: source)
                     try await publish(query, filter: filter, limit: limit, live: live, incremental: incremental, to: continuation)
                     continuation.finish()
                 } catch {

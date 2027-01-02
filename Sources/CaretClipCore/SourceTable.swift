@@ -112,7 +112,7 @@ struct SourceTable: Sendable {
     }
 
     func matching(_ query: SearchQuery) -> [Bool]? {
-        guard query.sourceValue != nil || query.selectedSource != nil else { return nil }
+        guard query.hasSourceFilter else { return nil }
         let term = query.sourceValue.map(SearchQuery.Term.init)
         var matches = Array(repeating: false, count: aliases.count)
         guard let term, term.folded != "unknown", term.folded != "未知" else {

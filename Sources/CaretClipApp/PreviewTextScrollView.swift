@@ -81,7 +81,7 @@ final class PreviewTextScrollView: NSScrollView {
         cancelFind()
         guard !term.isEmpty, let searchable else { return }
         search = Task { [weak self] in
-            let result = await PreviewText.matches(searchable, freeText: term)
+            let result = await PreviewText.matches(searchable, terms: query.highlightTerms)
             guard !Task.isCancelled, let self, freeText == term else { return }
             highlight(result, preserve: preserve)
         }

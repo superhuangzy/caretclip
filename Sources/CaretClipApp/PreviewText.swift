@@ -6,8 +6,8 @@ struct PreviewText {
     let searchable: String
     let isFileList: Bool
 
-    static func matches(_ text: String, freeText: String) async -> PreviewHighlights {
-        PreviewHighlights(text, freeText: freeText)
+    static func matches(_ text: String, terms: [SearchQuery.Term]) async -> PreviewHighlights {
+        PreviewHighlights(text, terms: terms)
     }
 
     /// Construct a fresh document off the main actor, then transfer ownership to TextKit.

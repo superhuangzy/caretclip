@@ -86,13 +86,12 @@ public final class QuickPanelState {
 
     public func setSource(_ source: ClipSource?) {
         guard searchQuery.freeText != query || self.source != source else { return }
-        searchQuery = SearchQuery(searchQuery.freeText, source: source)
+        searchQuery.select(source)
         clearResults()
     }
 
     public func toggleSource(_ candidate: ClipSource) {
-        let selected = source.map { $0.bundleID == candidate.bundleID } ?? false
-        setSource(selected ? nil : candidate)
+        setSource(searchQuery.selects(candidate) ? nil : candidate)
     }
 
     public let preview: PanelPreviewState
@@ -347,7 +346,7 @@ public final class QuickPanelState {
         let filter = filter
         let source = source
         // Keep all match IDs for wraparound navigation. Rows fetch metadata only when visible.
-        let updates = store.search(query, filter: filter, source: source, limit: .max, live: live, incremental: preview.mode == .hidden)
+        let updates = store.search(searchQuery, filter: filter, limit: .max, live: live, incremental: preview.mode == .hidden)
         do {
             for try await results in updates {
                 try Task.checkCancellation()

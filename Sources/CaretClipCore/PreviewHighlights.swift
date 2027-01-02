@@ -1,7 +1,13 @@
 import Foundation
 
 extension SearchQuery {
-    var highlightTerms: [Term] {
+    package var highlightTerms: [Term] { Self.distinct(terms) }
+
+    static func highlightTerms(in freeText: String) -> [Term] {
+        distinct(freeText.split(whereSeparator: \.isWhitespace).map { Term(String($0)) })
+    }
+
+    private static func distinct(_ terms: [Term]) -> [Term] {
         guard terms.count > 1 else { return terms }
         var seen: Set<[UInt8]> = []
         return terms.filter { seen.insert($0.text).inserted }
@@ -25,9 +31,12 @@ public struct PreviewHighlights: Sendable, Equatable {
     public var isCapped: Bool { matches.count == Self.limit }
 
     public init(_ text: String, freeText: String) {
+        self.init(text, terms: SearchQuery.highlightTerms(in: freeText))
+    }
+
+    package init(_ text: String, terms: [SearchQuery.Term]) {
         let interval = ClipInterval.highlightAndPreview.begin()
         defer { interval.end() }
-        let terms = SearchQuery(freeText).highlightTerms
         guard !terms.isEmpty else {
             matches = []
             return
