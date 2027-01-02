@@ -33,6 +33,7 @@ public final class PasteCoordinator {
 
     public func perform(
         _ action: PasteAction, clip: CapturedClip, defaultPaste: DefaultPasteAction, forcePaste: Bool = false,
+        ifCurrent: @Sendable () -> Bool = { true },
         dismiss: @MainActor () -> Void
     ) async throws -> PasteOutcome {
         guard !inFlight else { return .busy }
@@ -43,6 +44,7 @@ public final class PasteCoordinator {
         var skipped = 0
         if case let .fileList(snapshots) = payload {
             let missing = await files.missingFileIndices(in: snapshots)
+            guard ifCurrent() else { throw CancellationError() }
             skipped = missing.count
             guard skipped < snapshots.count else { return .allFilesMissing }
             payload = .fileList(snapshots.enumerated().compactMap { missing.contains($0.offset) ? nil : $0.element })
@@ -51,7 +53,8 @@ public final class PasteCoordinator {
         let wantsPaste = action != .copyOnly && (defaultPaste == .autoPaste || forcePaste)
         let allowed = wantsPaste && accessibility.axTrusted && accessibility.postEventAccess
         let keyCode = allowed ? resolver.pasteKeyCode() : nil
-        let version = try await pipeline.write(payload, source: clip.clip.source)
+        let version = try await pipeline.write(payload, source: clip.clip.source, ifCurrent: ifCurrent)
+        guard ifCurrent() else { throw CancellationError() }
         dismiss()
         let isCurrent: @Sendable () -> Bool = { [pipeline] in pipeline.changeCount == version }
         guard isCurrent() else { return .clipboardChanged }

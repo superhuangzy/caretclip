@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import os
 
 public enum QuickPanelKey: Sendable, Equatable {
     case up, down, first, last, controlN, controlP, tab, backTab, escape, settings
@@ -33,9 +34,12 @@ public final class QuickPanelState {
     public var isVisible: Bool { phase != .closed }
     public private(set) var hits: [ClipMatch] = []
     public private(set) var pendingDeletion: UUID?
+    // The pasteboard commit runs on CapturePipeline's actor, after file probing.
+    private let pasteRevision = OSAllocatedUnfairLock(initialState: 0)
     public private(set) var selectedID: UUID? {
         didSet {
             if oldValue != selectedID {
+                pasteRevision.withLock { $0 &+= 1 }
                 pendingDeletion = nil
                 if deletionFallback?.deleted != selectedID { deletionFallback = nil }
                 preview.selectionChanged()
@@ -271,12 +275,14 @@ public final class QuickPanelState {
         _ id: UUID, action: PasteAction, forcePaste: Bool, store: ClipStore, coordinator: PasteCoordinator,
         dismiss: @MainActor () -> Void
     ) async throws -> PasteOutcome {
-        let revision = queryRevision
         guard isVisible, !isRefreshing, selectedID == id else { throw CancellationError() }
+        let revision = pasteRevision.withLock { $0 }
+        let isCurrent: @Sendable () -> Bool = { [pasteRevision] in pasteRevision.withLock { $0 == revision } }
         guard let clip = try await store.load(id) else { throw CocoaError(.fileNoSuchFile) }
-        guard revision == queryRevision, selectedID == id else { throw CancellationError() }
+        guard isCurrent() else { throw CancellationError() }
         let moveToTop = preferences.moveToTop
-        let outcome = try await coordinator.perform(action, clip: clip, defaultPaste: preferences.defaultPaste, forcePaste: forcePaste) {
+        let outcome = try await coordinator.perform(action, clip: clip, defaultPaste: preferences.defaultPaste,
+                                                    forcePaste: forcePaste, ifCurrent: isCurrent) {
             close()
             dismiss()
         }
@@ -391,6 +397,7 @@ public final class QuickPanelState {
     }
 
     private func clearResults() {
+        pasteRevision.withLock { $0 &+= 1 }
         queryRevision &+= 1
         if isVisible { phase = .toggle }
         preview.cancelHover()

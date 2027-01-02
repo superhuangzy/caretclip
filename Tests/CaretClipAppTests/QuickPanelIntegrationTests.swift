@@ -4,14 +4,25 @@ import Carbon
 import CaretClipCore
 import Testing
 
-struct DeniedAccess: AccessibilityProbe {
-    let axTrusted = false
-    let postEventAccess = false
+struct TestAccess: AccessibilityProbe {
+    var axTrusted = false
+    var postEventAccess = false
     let isSecureEventInputEnabled = false
 
     func focusedElement() async -> AccessibilityFocus { AccessibilityFocus() }
     func requestAccess() { Issue.record("Unexpected permission request") }
     func resetAccessibility(bundleID _: String) async throws { Issue.record("Unexpected permission reset") }
+}
+
+private struct PausedProbe: FileExistenceProbing {
+    let started: AsyncStream<Void>.Continuation
+    let resume = DispatchSemaphore(value: 0)
+
+    func fileExists(atPath _: String) -> Bool {
+        started.finish()
+        #expect(resume.wait(timeout: .now() + 5) == .success)
+        return true
+    }
 }
 
 private struct NoPosting: PasteEventPoster {
@@ -356,6 +367,41 @@ struct QuickPanelIntegrationTests {
         #expect(panel.phase == .toggle)
     }
 
+    @Test func changingSourcesDuringFileProbeCancelsPasteEvenWhenReturningToTheSameClip() async throws {
+        let root = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ClipStore(dataDirectory: root, thumbnailDirectory: root.appending(component: "thumbs"), clock: TestClock())
+        let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
+        defer { board.releaseGlobally() }
+        let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let probe = PausedProbe(started: signal)
+        let coordinator = PasteCoordinator(pipeline: pipeline, accessibility: TestAccess(axTrusted: true, postEventAccess: true),
+                                           resolver: SystemKeyboardLayoutKeyCodeResolver(), poster: NoPosting(), files: probe)
+        let file = FileSnapshot(path: "/tmp/a", displayName: "a", isDirectory: false, utTypeIdentifier: "public.text")
+        let clip = try await store.save(CapturedClip(payload: .fileList([file]), source: .unknown, copiedAt: TestClock().now))
+        let panel = QuickPanelState(clock: TestClock(), scheduler: SystemScheduler())
+        panel.open()
+        panel.setSource(.unknown)
+        try await panel.refresh(in: store)
+        let count = board.changeCount
+        let paste = Task {
+            try await panel.performPaste(clip.id, action: .original, forcePaste: true, store: store, coordinator: coordinator) {
+                Issue.record("Stale request dismissed the panel")
+            }
+        }
+        for await _ in started {}
+        panel.setSource(nil)
+        panel.setSource(.unknown)
+        try await panel.refresh(in: store)
+        probe.resume.signal()
+        await #expect(throws: CancellationError.self) { try await paste.value }
+        #expect(board.changeCount == count)
+        #expect(panel.isVisible && panel.selectedID == clip.id)
+        #expect(try await store.load(clip.id)?.clip.pasteCount == 0)
+        try await store.close()
+    }
+
     @Test func privateBoardSearchToPlainTextPasteDismissesAndRecordsOneReuse() async throws {
         let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -363,7 +409,7 @@ struct QuickPanelIntegrationTests {
         let board = NSPasteboard(name: .init("CaretClip.\(UUID())"))
         defer { board.releaseGlobally() }
         let pipeline = CapturePipeline(pasteboard: SystemPasteboardClient(board), clock: TestClock())
-        let coordinator = PasteCoordinator(pipeline: pipeline, accessibility: DeniedAccess(),
+        let coordinator = PasteCoordinator(pipeline: pipeline, accessibility: TestAccess(),
                                            resolver: SystemKeyboardLayoutKeyCodeResolver(), poster: NoPosting(), files: SystemFileExistenceProber())
         let body = "剪贴板 history"
         board.clearContents()

@@ -52,7 +52,7 @@ public actor CapturePipeline {
     }
 
     @discardableResult
-    public func write(_ payload: ClipPayload, source: ClipSource) throws -> Int {
+    public func write(_ payload: ClipPayload, source: ClipSource, ifCurrent: @Sendable () -> Bool = { true }) throws -> Int {
         let sourceID: String = switch source {
         case let .application(bundleID, _): bundleID
         case .unknown: ""
@@ -71,6 +71,8 @@ public actor CapturePipeline {
             items[index][AppIdentity.current.internalPasteboardType] = Data()
             items[index][CapturePrivacy.sourceType] = Data(sourceID.utf8)
         }
+        try Task.checkCancellation()
+        guard ifCurrent() else { throw CancellationError() }
         lastChangeCount = try pasteboard.replaceContents(with: items)
         return lastChangeCount
     }

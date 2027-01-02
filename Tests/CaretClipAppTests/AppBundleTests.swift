@@ -131,7 +131,7 @@ struct AdvancingClock: _Concurrency.Clock {
         defer { board.releaseGlobally() }
         let app = AppContainer(loginItem: login, startedAt: TestClock().now, preferences: AppPreferences(),
                                updates: updates, store: store, pasteboard: SystemPasteboardClient(board),
-                               accessibility: DeniedAccess(), workspace: workspace, savePreferences: { _ in })
+                               accessibility: TestAccess(), workspace: workspace, savePreferences: { _ in })
         try await exercise(app)
         try await store.close()
     }
