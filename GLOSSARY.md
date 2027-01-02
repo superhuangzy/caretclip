@@ -21,7 +21,7 @@ _Avoid_: Content, Data, PasteboardData
 _Avoid_: FileRecord, FileCopy, Attachment
 
 **Clip Source**:
-一条 **Clip** 的来源归因，仅区分为已知本地应用或未知来源两态。
+一条 **Clip** 首次入库时的来源，分为已知本地应用或未知来源。重复复制合并时保留首次归属。
 _Avoid_: Origin, App, Sender
 
 **Pinned Clip**:
@@ -67,8 +67,12 @@ _Avoid_: PermissionFlag, AutomationPermission, CaptureAccess
 ## 检索与生命周期
 
 **Clip Filter**:
-**Quick Panel** 中与关键词检索正交组合的候选收窄条件，按面向用户的归并内容类别（全部、文本、图片、文件）或 **Pinned Clip** 状态筛选 **Clip**，面板关闭时自动复位。
+**Quick Panel** 中与 **Source Filter** 及关键词检索正交组合的候选收窄条件，按面向用户的归并内容类别（全部、文本、图片、文件）或 **Pinned Clip** 状态筛选 **Clip**，面板关闭时自动复位。
 _Avoid_: CategoryTab, KindTab, SearchFilter, Scope
+
+**Source Filter**:
+**Quick Panel** 中按 **Clip Source** 收窄候选 **Clip** 的条件，可与 **Clip Filter** 和关键词检索组合，面板关闭时自动复位。同一时间只生效一个来源条件，点选时限定一个来源，输入来源关键词时可匹配多个来源。
+_Avoid_: AppFilter, OriginFilter, SourceScope, SourceToken
 
 **Retention Policy**:
 定义普通未置顶 **Clip** 自动淘汰边界的规则组合，由条数上限、保留期限与存储空间预算构成，**Pinned Clip** 严格免疫。

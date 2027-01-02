@@ -25,7 +25,15 @@ Copy text, rich text, images or files. Type `zsyh` or `zhaoshangyinhang` to find
 | Enter / ⇧Enter | Paste as copied or as plain text. For files, ⇧Enter inserts the original paths |
 | ⌘C | Copy the selected Clip, or selected text if highlighted |
 | ⌥P / ⌥⌫ | Pin, unpin, or delete the selected Clip (pinned Clips ask for confirmation) |
-| Esc | Cancel composition, close preview, clear search, then dismiss the panel |
+| Esc | Cancel composition or a pending deletion, close the preview, clear the search, then dismiss the panel |
+
+## Planned for v1.1
+
+- **Filter by app.** Try `app:safari invoice`, choose a source from the menu, or click the app name in the footer. Press **⌥A** to filter by the app you were using when you opened the panel. Press it again to clear that filter.
+- **Jump to a match.** Results highlight matching text, Pinyin, paths and app names. Press **⌘Y** while searching to preview the first match, then **⌘G** or **⇧⌘G** to move forward or back.
+- **Read screenshots.** Choose **Images** for larger thumbnails. Tall screenshots open at the top. Double-click, use the zoom buttons, press **⌘= / ⌘- / ⌘0**, or hold **⌘** while scrolling. Drag to pan. Pinch gestures stay with the active app.
+
+With a source selected, **Esc** clears the search text before it clears the source. **⌫** in an empty search field removes the source. Closing the panel resets both filters. You can change **⌥A** in **Settings → Behavior & Shortcuts**. [v1.1.0 release notes draft](docs/releases/v1.1.0.md)
 
 ## Install
 
